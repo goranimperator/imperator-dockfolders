@@ -571,7 +571,7 @@ struct FolderPopupView: View {
         let cols = folder.gridConfig.columns
         let rows = Int(ceil(Double(folder.gridConfig.itemsPerPage) / Double(cols)))
 
-        return VStack(spacing: 6) {
+        return VStack(spacing: 8) {
             ForEach(0..<rows, id: \.self) { row in
                 HStack(alignment: .top, spacing: 6) {
                     ForEach(0..<cols, id: \.self) { col in
@@ -602,23 +602,23 @@ struct FolderPopupView: View {
         // cut mode + auto name → 1 line truncated; otherwise 2 lines.
         let textLines = (cutAppNames && customLabel == nil) ? 1 : 2
 
-        return VStack(spacing: 2) {
+        return VStack(spacing: 0) {
             Image(nsImage: app.icon)
                 .resizable()
                 .aspectRatio(contentMode: .fit)
-                .frame(width: 48, height: 48)
-                .shadow(color: .black.opacity(0.4), radius: 4, y: 2)
-                .scaleEffect(isHovered ? 1.15 : 1.0)
+                .frame(width: 64, height: 64)
+                .shadow(color: .black.opacity(0.25), radius: 3, y: 1.5)
+                .scaleEffect(isHovered ? 1.06 : 1.0)
                 .animation(.easeOut(duration: 0.12), value: isHovered)
 
             Text(displayName)
-                .font(.system(size: 10))
+                .font(.system(size: 11))
                 .lineLimit(textLines)
                 .truncationMode(.tail)
                 .multilineTextAlignment(.center)
-                .foregroundStyle(.white.opacity(isHovered ? 1.0 : 0.7))
+                .foregroundStyle(.white.opacity(isHovered ? 1.0 : 0.9))
                 .animation(.easeOut(duration: 0.12), value: isHovered)
-                .frame(maxWidth: 76)
+                .frame(maxWidth: 84)
         }
         .padding(.vertical, 6)
         .frame(width: 88)

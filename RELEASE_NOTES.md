@@ -1,6 +1,6 @@
 A tidier sidebar, and bigger icons on the Dock tile.
 
-- The icons on a folder's Dock tile are larger and sit closer together, like the grid in the popup. The space around the grid is unchanged. A tile redraws when you change its folder; **Refresh all folders** under Options redraws all of them at once.
+- The icons on a folder's Dock tile are larger and sit closer together, like the grid in the popup, and the grid fills a little more of the tile. The popup's grid area is 4pt wider and taller. A tile redraws when you change its folder; **Refresh all folders** under Options redraws all of them at once.
 - The sidebar now ends with **Options**, with an icon and the same grey and hover as Add Folder. Cut app names, Refresh all folders and Reset app names sit under it, with more room above the first row.
 - **Check for updates**, **Check Now** and **Open at Login** moved to Settings, and **Check Now** is plain text there. The sidebar shows an update row, with a Download button, only when a newer version is out.
 

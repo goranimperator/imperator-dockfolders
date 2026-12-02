@@ -92,7 +92,10 @@ class IconGenerator {
 
             if !appIcons.isEmpty {
                 let rows = Int(ceil(Double(appIcons.count) / Double(columns)))
-                let padding: CGFloat = size * 0.14
+                // The grid area is 8 Dock pixels wider and taller than size * 0.14
+                // of padding gave it: the Dock draws this 1024 canvas at about 128px,
+                // so 8px there is 64 here, 32 off the padding on each side.
+                let padding: CGFloat = size * 0.14 - 32
                 let iconScale: CGFloat = 1.02
                 // Cells touch: an app icon's artwork already carries a transparent
                 // margin of about 10%, so that margin alone is the gap between two

@@ -395,6 +395,9 @@ struct FolderPopupView: View {
     @State private var pagingGeneration = 0
 
     private static let space = "popupPages"
+    /// The grid area is this much wider and taller than the cells need, split
+    /// evenly around them: the cells keep their size and spacing.
+    private static let gridExtra: CGFloat = 4
     /// How far a press travels before it stops being a click.
     private static let swipeSlop: CGFloat = 6
     private static let pageTurn = Animation.interactiveSpring(response: 0.35, dampingFraction: 0.86)
@@ -412,7 +415,7 @@ struct FolderPopupView: View {
     /// carousel needs it to offset by exactly one page.
     private var pageWidth: CGFloat {
         let cols = CGFloat(max(folder.gridConfig.columns, 1))
-        return cols * 88 + (cols - 1) * 6
+        return cols * 88 + (cols - 1) * 6 + Self.gridExtra
     }
 
     /// Guards against a stale page index after apps are removed from the folder,
@@ -479,6 +482,7 @@ struct FolderPopupView: View {
                 // .clipped() clips drawing, not hit testing: without this the
                 // neighbouring page's cells under the side padding launched.
                 .contentShape(Rectangle())
+                .padding(.vertical, Self.gridExtra / 2)
 
                 if pages.count > 1 {
                     Spacer().frame(height: 20)

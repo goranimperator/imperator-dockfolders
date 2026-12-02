@@ -93,7 +93,11 @@ class IconGenerator {
             if !appIcons.isEmpty {
                 let rows = Int(ceil(Double(appIcons.count) / Double(columns)))
                 let padding: CGFloat = size * 0.14
-                let spacing: CGFloat = size * 0.04
+                let iconScale: CGFloat = 1.02
+                // Cells touch: an app icon's artwork already carries a transparent
+                // margin of about 10%, so that margin alone is the gap between two
+                // icons. The grid's outer edge is set by `padding` and stays put.
+                let spacing: CGFloat = 0
                 let available = size - padding * 2 - spacing * CGFloat(max(columns, rows) - 1)
                 let cellSize = available / CGFloat(max(columns, rows))
 
@@ -107,7 +111,12 @@ class IconGenerator {
                     let row = rows - 1 - index / columns
                     let x = offsetX + CGFloat(col) * (cellSize + spacing)
                     let y = offsetY + CGFloat(row) * (cellSize + spacing)
-                    let iconRect = NSRect(x: x, y: y, width: cellSize, height: cellSize)
+                    // Drawn a little larger than its cell, about the cell's centre,
+                    // so the artwork fills more of it and the gap between icons
+                    // shrinks without moving the grid's outer edge.
+                    let grow = cellSize * (iconScale - 1) / 2
+                    let iconRect = NSRect(x: x - grow, y: y - grow,
+                                          width: cellSize * iconScale, height: cellSize * iconScale)
                     icon.draw(in: iconRect, from: .zero, operation: .sourceOver, fraction: 1.0)
                 }
             }

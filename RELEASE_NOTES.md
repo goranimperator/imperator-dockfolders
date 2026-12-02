@@ -1,9 +1,8 @@
-The app now tells you when a newer version is out.
+A tidier sidebar, and bigger icons on the Dock tile.
 
-- Once a day the app asks GitHub for the latest release. When there is a newer one, a row in the sidebar says so with a Download button, and you get one notification per new version. Both open the release page; installing works as before.
-- The check is the app's only network traffic. It sends nothing but the app's name and version. Turn it off, or check right away, in Settings → Updates.
-- Updating is still done by hand. A downloaded update is blocked by Gatekeeper on first launch like any download of this app: choose Done and run the `xattr` command below again.
-- macOS asks once whether the app may show notifications, the first time there is an update to report. Saying no is fine: the sidebar row still appears.
+- The icons on a folder's Dock tile are larger and sit closer together, like the grid in the popup. The space around the grid is unchanged. A tile redraws when you change its folder; **Refresh all folders** under Options redraws all of them at once.
+- The sidebar now ends with **Options**, with an icon and the same grey and hover as Add Folder. Cut app names, Refresh all folders and Reset app names sit under it, with more room above the first row.
+- **Check for updates**, **Check Now** and **Open at Login** moved to Settings, and **Check Now** is plain text there. The sidebar shows an update row, with a Download button, only when a newer version is out.
 
 Requires macOS 14 or later, Apple silicon. Built against the macOS 27 SDK and tested on
 macOS 27 only: older versions are expected to work but have not been verified.

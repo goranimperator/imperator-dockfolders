@@ -1,10 +1,6 @@
-A tidier sidebar, and bigger icons on the Dock tile.
+A new app icon.
 
-- The icons on a folder's Dock tile are larger and sit closer together, like the grid in the popup, and the grid fills a little more of the tile. The popup's grid area is 4pt wider and taller. A tile redraws when you change its folder; **Refresh all folders** under Options redraws all of them at once.
-- The popup's app icons are larger (64pt) and the names sit right under them, closer to the iOS folder look.
-- The sidebar now ends with **Options**, with an icon and the same grey and hover as Add Folder. Cut app names, Refresh all folders and Reset app names sit under it, with more room above the first row.
-- New app icon.
-- **Check for updates**, **Check Now** and **Open at Login** moved to Settings, and **Check Now** is plain text there. The sidebar shows an update row, with a Download button, only when a newer version is out.
+- The app icon is redrawn: a steering wheel on a dark tile, with a row of app squares along the bottom edge. It replaces the previous icon in Finder, the Dock and Cmd-Tab. macOS caches icons, so run `killall Dock` if the old one lingers.
 
 Requires macOS 14 or later, Apple silicon. Built against the macOS 27 SDK and tested on
 macOS 27 only: older versions are expected to work but have not been verified.

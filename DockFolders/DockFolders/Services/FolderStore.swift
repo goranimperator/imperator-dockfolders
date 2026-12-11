@@ -38,6 +38,12 @@ final class FolderStore {
 
     var folders: [DockFolder] = []
 
+    /// Bumped whenever a `.labels` file changes. Labels live on disk and are not
+    /// part of `DockFolder`, so a reload that only changes a label gives an
+    /// equal folder and SwiftUI would not redraw. Views that show labels read
+    /// this to be redrawn.
+    private(set) var labelsRevision = 0
+
     @ObservationIgnored private let fm = FileManager.default
 
     init() {
@@ -200,12 +206,14 @@ final class FolderStore {
         } else if let data = try? JSONEncoder().encode(labels) {
             try? data.write(to: file)
         }
+        labelsRevision += 1
         reload()
     }
 
     func resetAllLabels(for folder: DockFolder) {
         let file = folder.url.appendingPathComponent(".labels")
         try? fm.removeItem(at: file)
+        labelsRevision += 1
         reload()
     }
 
@@ -214,6 +222,7 @@ final class FolderStore {
             let file = folder.url.appendingPathComponent(".labels")
             try? fm.removeItem(at: file)
         }
+        labelsRevision += 1
         reload()
     }
 

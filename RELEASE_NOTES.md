@@ -1,6 +1,6 @@
-A new app icon.
+A fix for app names that did not update.
 
-- The app icon is redrawn: a steering wheel on a dark tile, with a row of app squares along the bottom edge. It replaces the previous icon in Finder, the Dock and Cmd-Tab. macOS caches icons, so run `killall Dock` if the old one lingers.
+- Renaming an app in a folder (double-click the name, type, Return) now shows the new name at once. Before, it only appeared after you switched to another folder and back. **Reset labels** in the folder's settings bar also updates at once.
 
 Requires macOS 14 or later, Apple silicon. Built against the macOS 27 SDK and tested on
 macOS 27 only: older versions are expected to work but have not been verified.

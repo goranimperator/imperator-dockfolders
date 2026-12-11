@@ -17,7 +17,8 @@ struct FolderDetailView: View {
     @State private var unsettledFolderURL: URL?
 
     private var labels: [String: String] {
-        DockFoldersPath.loadLabels(in: folder.url)
+        _ = store.labelsRevision
+        return DockFoldersPath.loadLabels(in: folder.url)
     }
 
     var body: some View {
@@ -273,7 +274,8 @@ struct GridSettingsBar: View {
     }
 
     private var hasCustomLabels: Bool {
-        !DockFoldersPath.loadLabels(in: folder.url).isEmpty
+        _ = store.labelsRevision
+        return !DockFoldersPath.loadLabels(in: folder.url).isEmpty
     }
 
     private var gridPreview: some View {

@@ -288,5 +288,6 @@ struct DockFoldersApp: App {
         Settings {
             SettingsView()
         }
+        .windowResizability(.contentSize)
     }
 }

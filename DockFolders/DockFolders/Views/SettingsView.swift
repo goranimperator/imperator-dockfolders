@@ -3,13 +3,38 @@ import ServiceManagement
 
 struct SettingsView: View {
     @AppStorage("showMainWindow") private var showMainWindow: Bool = true
+    @AppStorage("popupDarkTint") private var popupDarkTint: Bool = true
     @AppStorage(VolumeScanSettings.scanEnabledKey) private var scanExternalDrives: Bool = true
     @AppStorage(UpdateChecker.enabledKey) private var checkForUpdates: Bool = true
     @State private var openAtLogin = SMAppService.mainApp.status == .enabled
     @State private var externalVolumeNames: [String] = []
     @State private var excludedVolumeNames = VolumeScanSettings.excludedVolumeNames
 
+    /// The window is as tall as the form, so no scrollbar shows. The cap keeps a
+    /// long list of mounted drives from making it taller than the screen: past
+    /// it, the content scrolls.
+    private static let maxHeight: CGFloat = 640
+    @State private var contentHeight: CGFloat = 0
+
     var body: some View {
+        ScrollView {
+            form
+                .scrollDisabled(true)
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+        }
+        .frame(width: 400, height: contentHeight > 0 ? min(contentHeight, Self.maxHeight) : nil)
+        .tint(AppColors.brand)
+        .onAppear { reloadVolumes() }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didMountNotification)) { _ in
+            reloadVolumes()
+        }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didUnmountNotification)) { _ in
+            reloadVolumes()
+        }
+    }
+
+    private var form: some View {
         Form {
             Section("General") {
                 Toggle("Open at login", isOn: $openAtLogin)
@@ -26,6 +51,12 @@ struct SettingsView: View {
                             openAtLogin = SMAppService.mainApp.status == .enabled
                         }
                     }
+            }
+
+            Section("Popup") {
+                Toggle("Dark tint", isOn: $popupDarkTint)
+                    .toggleStyle(.switch)
+                    .tint(AppColors.brand)
             }
 
             Section("Window") {
@@ -87,16 +118,8 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 400)
-        .padding()
-        .tint(AppColors.brand)
-        .onAppear { reloadVolumes() }
-        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didMountNotification)) { _ in
-            reloadVolumes()
-        }
-        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didUnmountNotification)) { _ in
-            reloadVolumes()
-        }
+        .contentMargins(.horizontal, 6, for: .scrollContent)
+        .contentMargins(.vertical, 0, for: .scrollContent)
     }
 
     /// The shared status text, plus the running version when an update is

@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Imperator DockFolders
 
-macOS app (Swift/SwiftUI/AppKit) that creates custom app folder shortcuts in the Dock. Minimum macOS 14, no App Sandbox.
+macOS app (Swift/SwiftUI/AppKit) that creates custom app folder shortcuts in the Dock. Minimum macOS 26, no App Sandbox.
 
 This app is part of the Imperator family. Visual + structural rules live in the **Imperator Apps BrandBook** at `https://gitlab.com/goranimperator/imperator-mac-apps-brandbook` — pull and read it before doing any UI work. DockFolders is already aligned: forced dark mode, brand-only red accent (`#A01818` via `AppColors.brand`, never bare `Color.accentColor`), and the standard `AppColors` / `HoverButton` / `PillIconButton` / `ViewExtensions` boilerplate is in place.
 
@@ -101,7 +101,7 @@ Do not move the helper compile back to runtime:
 
 ### Popup panel
 
-`FolderPopupPanel.swift` is a custom `NSPanel` subclass (`PopupPanel`, level `.popUpMenu`, style `.borderless | .nonactivatingPanel`). The custom `PopupShape` draws the body at 18pt with a continuous curve (BrandBook 6.3/13: floating panels take the window radius; 18.25 circular is for menu bar panels only) plus an arrow 5pt tall and 12pt wide where it leaves the body. The panel is positioned over the Dock icon that `DockIconLocator` finds (Accessibility API), with the mouse position as fallback; the arrow itself is always drawn at the panel's centre, so a panel clamped against a screen edge can point beside its tile. Background is `NSVisualEffectView` with `.hudWindow` material, locked to that material per BrandBook 6.3; experiments with `.popover` / `.thinMaterial` were rejected.
+`FolderPopupPanel.swift` is a custom `NSPanel` subclass (`PopupPanel`, level `PopupPanel.level` (one notch above `.popUpMenu`, so the Dock's own label for the clicked tile sits under the panel), style `.borderless | .nonactivatingPanel`). The custom `PopupShape` draws the body at 18pt with a continuous curve (BrandBook 6.3/13: floating panels take the window radius; 18.25 circular is for menu bar panels only) plus an arrow 5pt tall and 12pt wide where it leaves the body. The panel is positioned over the Dock icon that `DockIconLocator` finds (Accessibility API), with the mouse position as fallback; the arrow itself is always drawn at the panel's centre, so a panel clamped against a screen edge can point beside its tile. Background is Liquid Glass: `.glassEffect(.regular...)` in `PopupShape`, plus a rim stroke and, with **Settings → Popup → Dark tint** (`popupDarkTint`, default on), a black fill (0.45) under the glass and a 0.15 tint. This replaces the `.hudWindow` `NSVisualEffectView` that BrandBook 6.3 locked, by Goran's decision; the app is macOS 26+ only, so there is no fallback. `.regular` is deliberate: `.clear` let the Dock's label show through. Window-server glass ignores `.clipShape` and `.mask`, so the shape goes to `glassEffect` directly. `PopupPanel` overrides the private `_hasActiveAppearance` and `_hasActiveAppearanceIgnoringKeyFocus`: without them the glass of a window in a background app looks flat and frosted. If a macOS update stops AppKit asking, the glass falls back to frosted silently, so look at the popup after each macOS update.
 
 - Dismissal: outside mouse-downs fed from the app-wide CGEvent tap (see Popup latency) + local Escape-key monitor. The 200ms pointer check (`checkMouseDismiss`) skips while the mouse button is down, and once a click-and-drag swipe has started (`swipeKeepsOpen`) the popup stays open until the pointer has been back inside, so a swipe released past the panel's side does not close it mid page turn. `dismiss()` drops the content view, so cells' `onDisappear` runs and a pushed cursor is popped. The event-tap fast path only counts a mouse-up as a Dock click if the button went down within 12pt of it.
 - Paging: trackpad swipe, mouse wheel, page dots, and click-and-drag (ported from MenuBarFolders). An app cell is not a tap gesture: one `DragGesture(minimumDistance: 0)` decides, so a press that never travels launches the app and a swipe that started on an icon never does.
@@ -281,14 +281,13 @@ To install on another Mac: import the `.p12`, unzip the built `.app` into `/Appl
 AppKit chooses a control's generation from the `sdk` field in `LC_BUILD_VERSION`, not from the
 running macOS. An old stamp means old-looking controls forever. This is an Xcode project, so the
 stamp follows the SDK Xcode builds against: Xcode 27.x gives `sdk 27.x` while `MACOSX_DEPLOYMENT_TARGET`
-keeps `minos 14.0`. No manifest change is needed and the macOS 14 minimum stays, which matters
-because the repo is public. Verify after any toolchain change:
+keeps `minos 26.0`. Verify after any toolchain change:
 
 ```bash
 otool -l "build/dd/Build/Products/Release/Imperator DockFolders.app/Contents/MacOS/Imperator DockFolders" | awk '/LC_BUILD_VERSION/,/^$/' | grep -E "minos|sdk"
 ```
 
-Expect `minos 14.0` and `sdk 27.x` (`27.2` with Xcode 27.2). If `sdk` equals `minos`, the build used an old toolchain.
+Expect `minos 26.0` and `sdk 27.x` (`27.2` with Xcode 27.2). If `sdk` equals `minos`, the build used an old toolchain.
 
 Toggle rules that follow from this (BrandBook 7.2):
 - `.toggleStyle(.switch)`, `.scaleEffect(0.55)`, `.tint(AppColors.brand)`, `.labelsHidden()`.

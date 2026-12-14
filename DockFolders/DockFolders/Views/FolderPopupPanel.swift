@@ -42,7 +42,19 @@ class PopupPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
+    /// One notch above pop-up menus, so the Dock's own label for the clicked
+    /// tile sits under the panel. Shared by every place a panel is made.
+    static let level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue + 1)
+
     var onScrollEvent: ((NSEvent) -> Void)?
+
+    /// Liquid Glass only looks like glass in a window AppKit calls active, and
+    /// this panel never is: the app is not frontmost and the panel is
+    /// nonactivating. Answering yes to these two private questions keeps the
+    /// lens look. If a later macOS stops asking, the glass falls back to
+    /// frosted and nothing breaks.
+    @objc(_hasActiveAppearance) func popupHasActiveAppearance() -> Bool { true }
+    @objc(_hasActiveAppearanceIgnoringKeyFocus) func popupHasActiveAppearanceIgnoringKeyFocus() -> Bool { true }
 
     override func scrollWheel(with event: NSEvent) {
         onScrollEvent?(event)
@@ -90,7 +102,7 @@ class FolderPopupController {
     }
 
     /// Warm the machinery the first popup would otherwise pay for: the panel,
-    /// one SwiftUI layout pass (fittingSize) and the .hudWindow material. The
+    /// one SwiftUI layout pass (fittingSize) and the glass background. The
     /// panel is parked in cachedPanel and its content discarded, so nothing is
     /// shown. Called once at app launch; measured ~30ms saved on the first
     /// click after login.
@@ -104,7 +116,7 @@ class FolderPopupController {
             defer: false
         )
         p.isFloatingPanel = true
-        p.level = .popUpMenu
+        p.level = PopupPanel.level
         p.backgroundColor = .clear
         p.isOpaque = false
         p.hasShadow = true
@@ -165,7 +177,7 @@ class FolderPopupController {
                 defer: false
             )
             p.isFloatingPanel = true
-            p.level = .popUpMenu
+            p.level = PopupPanel.level
             p.backgroundColor = .clear
             p.isOpaque = false
             p.hasShadow = true
@@ -378,6 +390,7 @@ struct FolderPopupView: View {
     }
 
     @AppStorage("cutAppNames") private var cutAppNames: Bool = false
+    @AppStorage("popupDarkTint") private var popupDarkTint: Bool = true
     @State private var currentPage = 0
     @State private var hoveredApp: String?
     /// True while a page animation is in flight. Hover is ignored during that
@@ -508,10 +521,19 @@ struct FolderPopupView: View {
                 .padding(.bottom, 18)
             }
         }
-        .background(
-            VisualEffectBackground()
-                .clipShape(PopupShape(cornerRadius: PopupShape.brandCornerRadius, arrowX: arrowX))
-        )
+        .background {
+            let shape = PopupShape(cornerRadius: PopupShape.brandCornerRadius, arrowX: arrowX)
+            shape.fill(Color.black.opacity(popupDarkTint ? 0.45 : 0))
+                .glassEffect(.regular.tint(Color.black.opacity(popupDarkTint ? 0.15 : 0)), in: shape)
+                .overlay {
+                    shape.stroke(
+                        LinearGradient(
+                            colors: [.white.opacity(0.38), .white.opacity(0.06), .white.opacity(0.16)],
+                            startPoint: .top, endPoint: .bottom),
+                        lineWidth: 0.75)
+                    .allowsHitTesting(false)
+                }
+        }
         .clipped()
         .onReceive(NotificationCenter.default.publisher(for: .popupNextPage)) { _ in
             if safePage < pages.count - 1 { goToPage(safePage + 1) }
@@ -649,16 +671,4 @@ struct FolderPopupView: View {
                 }
         )
     }
-}
-
-struct VisualEffectBackground: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.material = .hudWindow
-        view.blendingMode = .behindWindow
-        view.state = .active
-        return view
-    }
-
-    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
 }

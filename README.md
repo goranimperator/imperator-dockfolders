@@ -24,8 +24,9 @@ what is inside, and opens a keyboard-dismissable popup anchored to the Dock icon
 
 ## Requirements
 
-Requires macOS 14 or later, Apple silicon. Built against the macOS 27 SDK and tested on macOS 27
-only: older versions are expected to work but have not been verified.
+Requires macOS 26 or later, Apple silicon. The popup uses Liquid Glass, which older versions do
+not have. Built against the macOS 27 SDK and tested on macOS 27 only: macOS 26 is expected to
+work but has not been verified.
 
 Install at your own risk. The app is not notarized and carries no Apple Developer signature, so
 macOS cannot vouch for it. It is provided as is, with no warranty, under the MIT license.
@@ -146,6 +147,10 @@ default.
 ## Use
 
 - **Open at Login** is in **Settings** and drives an `SMAppService` registration.
+- **Settings → Popup → Dark tint** (on by default) puts a dark tint under the popup's glass. Off
+  gives plain glass. The popup answers two private AppKit questions so the glass keeps its lens
+  look while the app is in the background; if a macOS update stops AppKit asking, the glass
+  looks frosted instead and nothing else breaks.
 - **Add Folder** in the sidebar, then **Add Apps** to pick from everything installed.
 - **External drives** are scanned too, on the drive itself and up to three folders down. Turn
   the scan off, or switch off one drive at a time, in **Settings → External Drives**. **Choose
@@ -187,14 +192,14 @@ setup cannot build this.
 
 AppKit picks which generation of a control to draw from the SDK recorded in the binary's
 `LC_BUILD_VERSION`, not from the macOS it runs on. A binary stamped with an old SDK draws
-old-looking switches forever. Building with Xcode 27 stamps `sdk 27.x` while leaving `minos`
-at the deployment target, so the app gets current controls without raising its minimum:
+old-looking switches forever. Building with Xcode 27 stamps `sdk 27.x` while `minos` stays at
+the deployment target (26.0), so the app gets current controls:
 
 ```bash
 otool -l "/Applications/Imperator DockFolders.app/Contents/MacOS/Imperator DockFolders" | awk '/LC_BUILD_VERSION/,/^$/' | grep -E "minos|sdk"
 ```
 
-That must report `minos 14.0` and `sdk 27.x`. If `sdk` equals `minos`, the build used an old
+That must report `minos 26.0` and `sdk 27.x`. If `sdk` equals `minos`, the build used an old
 toolchain and every control in the app is a generation behind.
 
 ```bash
@@ -290,8 +295,8 @@ zip. `verify` unpacks the zip and checks the app inside it, which is the one peo
   and the app can never ship on the Mac App Store.
 - Apple silicon only. The build produces a host-arch binary; a universal build needs
   `ARCHS="arm64 x86_64"`.
-- Built against the macOS 27 SDK and tested on macOS 27 only. macOS 14 through 26 are expected
-  to work but unverified.
+- Built against the macOS 27 SDK and tested on macOS 27 only. macOS 26 is expected to work but
+  unverified. Earlier versions are not supported.
 - The Dock's icon cache occasionally needs a manual `killall Dock` to pick up a changed folder
   icon.
 - Folders live at a fixed path, `~/Library/Application Support/DockFolders/`. It is not

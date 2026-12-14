@@ -1,10 +1,8 @@
-A Liquid Glass popup, and the app now needs macOS 26 or later.
+A fix for the popup's edges.
 
-- The Dock popup is Liquid Glass with a thin light rim. **Settings → Popup → Dark tint** is on by default and puts a dark tint under the glass; turn it off for plain glass.
-- The popup sits above the Dock's own label for the tile, so the label no longer shows through.
-- Renaming an app in a folder (double-click the name, type, Return) now shows the new name at once. Before, it only appeared after you switched to another folder and back. **Reset labels** in the folder's settings bar also updates at once.
-- The Settings window is as tall as its content, with no scrollbar, and has less padding.
-- macOS 14 and 15 are no longer supported. The glass needs macOS 26.
+- The Dock popup no longer shows a faint dark rectangle with square corners around the rounded panel. Liquid Glass drew a shadow over the whole window, and the popup is now cut to its own outline: the panel and its triangle, nothing else.
+- The dark tint is drawn only inside that outline. **Settings → Popup → Dark tint** still turns it on and off.
+- The popup has no shadow around it.
 
 Requires macOS 26 or later, Apple silicon. Built against the macOS 27 SDK and tested on
 macOS 27 only: macOS 26 is expected to work but has not been verified.

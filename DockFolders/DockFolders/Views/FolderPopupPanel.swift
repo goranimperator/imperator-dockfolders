@@ -119,7 +119,10 @@ class FolderPopupController {
         p.level = PopupPanel.level
         p.backgroundColor = .clear
         p.isOpaque = false
-        p.hasShadow = true
+        // No window shadow: it follows what is drawn into the window, the glass is
+        // not, so the shadow came out as a square-cornered rectangle around the
+        // rounded panel.
+        p.hasShadow = false
         p.animationBehavior = .none
         p.acceptsMouseMovedEvents = true
 
@@ -180,7 +183,7 @@ class FolderPopupController {
             p.level = PopupPanel.level
             p.backgroundColor = .clear
             p.isOpaque = false
-            p.hasShadow = true
+            p.hasShadow = false
             p.animationBehavior = .none
             p.acceptsMouseMovedEvents = true
             panel = p
@@ -226,6 +229,16 @@ class FolderPopupController {
             onSwipeStart: { self.swipeKeepsOpen = true }
         )
         panel.contentView = hostingView
+
+        // Liquid Glass draws a faint shadow of its own that fills the whole
+        // window rectangle, square corners and all. A layer mask cuts everything,
+        // glass included, to the popup's own outline.
+        let outline = PopupShape(cornerRadius: PopupShape.brandCornerRadius, arrowX: arrowRelativeX)
+            .path(in: CGRect(x: 0, y: 0, width: panelWidth, height: panelHeight))
+        let mask = CAShapeLayer()
+        mask.path = outline.cgPath
+        hostingView.wantsLayer = true
+        hostingView.layer?.mask = mask
 
         // Position: arrow tip just above the dock icon top edge.
         // AX iconCenter.y is the icon's vertical center. Icons are ~48px tall.
@@ -523,8 +536,8 @@ struct FolderPopupView: View {
         }
         .background {
             let shape = PopupShape(cornerRadius: PopupShape.brandCornerRadius, arrowX: arrowX)
-            shape.fill(Color.black.opacity(popupDarkTint ? 0.45 : 0))
-                .glassEffect(.regular.tint(Color.black.opacity(popupDarkTint ? 0.15 : 0)), in: shape)
+            shape.fill(Color.black.opacity(popupDarkTint ? 0.5 : 0))
+                .glassEffect(.regular, in: shape)
                 .overlay {
                     shape.stroke(
                         LinearGradient(

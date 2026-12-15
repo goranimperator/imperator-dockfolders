@@ -147,7 +147,7 @@ default.
 ## Use
 
 - **Open at Login** is in **Settings** and drives an `SMAppService` registration.
-- **Settings → General → Show main window on launch** (off by default) opens the main window when the app starts. With it off the app starts in the background and only the Dock folders show.
+- **Settings → General → Show main window on launch** (on by default) opens the main window when the app starts. With it off the app starts in the background and only the Dock folders show.
 - **Settings → Folder panel → Icon sizes** sets the size of the icons in the popup: XS (40pt), S (52pt), M (64pt, the default), L (76pt) or XL (88pt). Names scale with them, and the popup grows or shrinks to fit. It applies the next time the popup opens.
 - **Settings → Folder panel → Dark tint** (on by default) puts a dark tint under the popup's glass. Off
   gives plain glass. The popup answers two private AppKit questions so the glass keeps its lens

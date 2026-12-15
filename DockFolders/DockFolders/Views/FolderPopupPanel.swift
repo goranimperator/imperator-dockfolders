@@ -38,14 +38,34 @@ nonisolated struct PopupShape: Shape {
     }
 }
 
-/// Icon size in the folder panel. M is the original size and the default. The
+/// What the folder panel is made of. Stored as the raw value under
+/// `popupBackground`. Dark frost is the default.
+enum PopupBackground: String, CaseIterable, Identifiable {
+    case glass, frost, darkFrost
+
+    static let storageKey = "popupBackground"
+    static let `default` = PopupBackground.darkFrost
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .glass: "Glass"
+        case .frost: "Frost"
+        case .darkFrost: "Dark frost"
+        }
+    }
+}
+
+/// Icon size in the folder panel. S is the default. (M is the size the popup had
+/// before sizes existed.) The
 /// cell width follows the icon so names keep the same room under it, and the
 /// panel grows or shrinks with it. Stored as the raw value under `popupIconSize`.
 enum PopupIconSize: String, CaseIterable, Identifiable {
     case xs, s, m, l, xl
 
     static let storageKey = "popupIconSize"
-    static let `default` = PopupIconSize.m
+    static let `default` = PopupIconSize.s
 
     var id: String { rawValue }
 
@@ -477,7 +497,17 @@ struct FolderPopupView: View {
     }
 
     @AppStorage("cutAppNames") private var cutAppNames: Bool = false
-    @AppStorage("popupDarkTint") private var popupDarkTint: Bool = true
+    @AppStorage(PopupBackground.storageKey) private var backgroundRaw: String = PopupBackground.default.rawValue
+
+    /// System Settings → Appearance → Liquid Glass slider, 0 (clear) to 1
+    /// (tinted). Glass reads it live, so it moves with the slider.
+    @AppStorage("NSGlassTintAmount") private var systemGlassAmount: Double = 0
+
+    /// Glass: the clear lens, tinted darker as the system slider moves toward
+    /// tinted. At clear it keeps the light 15% tint it always had.
+    private var glassTint: Double { 0.15 + 0.45 * min(max(systemGlassAmount, 0), 1) }
+
+    private var background: PopupBackground { PopupBackground(rawValue: backgroundRaw) ?? .default }
     @AppStorage(PopupIconSize.storageKey) private var iconSizeRaw: String = PopupIconSize.default.rawValue
 
     private var iconSize: PopupIconSize { PopupIconSize(rawValue: iconSizeRaw) ?? .default }
@@ -613,8 +643,15 @@ struct FolderPopupView: View {
         }
         .background {
             let shape = PopupShape(cornerRadius: PopupShape.brandCornerRadius, arrowX: arrowX)
-            shape.fill(Color.black.opacity(popupDarkTint ? 0.5 : 0))
-                .glassEffect(.regular, in: shape)
+            // Glass is the clear lens, tinted by the system's Liquid Glass slider, Frost the regular
+            // (frosted) glass, Dark frost Frost over a dark fill. The fill is
+            // drawn by SwiftUI inside the shape; a glass `.tint` is not used for
+            // it, see CLAUDE.md.
+            shape.fill(Color.black.opacity(background == .darkFrost ? 0.5 : 0))
+                .glassEffect(
+                    background == .glass ? .clear.tint(Color.black.opacity(glassTint)) : .regular,
+                    in: shape
+                )
                 .overlay {
                     shape.stroke(
                         LinearGradient(

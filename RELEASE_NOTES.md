@@ -1,10 +1,8 @@
-Choose the size of the icons in the Dock popup.
+Choose what the Dock popup is made of.
 
-- **Settings → Folder panel → Icon sizes**: XS, S, M, L or XL. M is the default and the size the popup had before. Names scale with the icons and the popup grows or shrinks to fit. A change shows the next time the popup opens.
-- The folder name above the icons is smaller on XS and S, and sits centred between the top edge of the panel and the first row of icons at every size.
-- The size you pick is kept when you restart the app.
-- The **Options** row in the sidebar no longer shows a pointer cursor.
-- The Settings section for the popup is now called **Folder panel**, and **Show main window on launch** sits under **Open at login** in General.
+- **Settings → Folder panel → Background** replaces the Dark tint switch with three choices: **Glass** (clear Liquid Glass that follows the Liquid Glass slider in System Settings, Appearance), **Frost** (frosted glass) and **Dark frost** (frosted glass over a dark fill, the default and what Dark tint on gave before).
+- Icon sizes now default to **S**. M is the size the popup had before sizes existed, and is still there.
+- In Settings, each section title now starts at the left edge of the section's rounded background instead of being indented.
 
 Requires macOS 26 or later, Apple silicon. Built against the macOS 27 SDK and tested on
 macOS 27 only: macOS 26 is expected to work but has not been verified.

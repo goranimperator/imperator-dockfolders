@@ -3,7 +3,7 @@ import ServiceManagement
 
 struct SettingsView: View {
     @AppStorage("showMainWindow") private var showMainWindow: Bool = true
-    @AppStorage("popupDarkTint") private var popupDarkTint: Bool = true
+    @AppStorage(PopupBackground.storageKey) private var popupBackground: String = PopupBackground.default.rawValue
     @AppStorage(PopupIconSize.storageKey) private var popupIconSize: String = PopupIconSize.default.rawValue
     @AppStorage(VolumeScanSettings.scanEnabledKey) private var scanExternalDrives: Bool = true
     @AppStorage(UpdateChecker.enabledKey) private var checkForUpdates: Bool = true
@@ -35,9 +35,19 @@ struct SettingsView: View {
         }
     }
 
+    /// A grouped form insets its section titles from the section's rounded
+    /// background. Pulled back so the title starts exactly at the background's
+    /// left edge.
+    private func sectionHeader(_ title: String) -> some View {
+        Text(title)
+            .padding(.leading, -Self.headerInset)
+    }
+
+    private static let headerInset: CGFloat = 10
+
     private var form: some View {
         Form {
-            Section("General") {
+            Section {
                 Toggle("Open at login", isOn: $openAtLogin)
                     .toggleStyle(.switch)
                     .tint(AppColors.brand)
@@ -56,40 +66,26 @@ struct SettingsView: View {
                 Toggle("Show main window on launch", isOn: $showMainWindow)
                     .toggleStyle(.switch)
                     .tint(AppColors.brand)
+            } header: {
+                sectionHeader("General")
             }
 
-            Section("Folder panel") {
-                Toggle("Dark tint", isOn: $popupDarkTint)
-                    .toggleStyle(.switch)
-                    .tint(AppColors.brand)
-
+            Section {
                 // Own buttons, not a radio-group Picker: the Picker wrote a
                 // different value into the stored setting when the window opened.
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Icon sizes")
-                    HStack(spacing: 6) {
-                        ForEach(PopupIconSize.allCases) { size in
-                            let selected = popupIconSize == size.rawValue
-                            Button {
-                                popupIconSize = size.rawValue
-                            } label: {
-                                Text(size.title)
-                                    .font(.system(size: 12, weight: .medium))
-                                    .foregroundStyle(selected ? Color.white : Color.primary)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 6)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                            .fill(selected ? AppColors.brand : Color.white.opacity(0.08))
-                                    )
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .cursor(.pointingHand)
-                            .accessibilityAddTraits(selected ? .isSelected : [])
-                        }
-                    }
-                }
+                ChoiceButtons(
+                    title: "Background",
+                    choices: PopupBackground.allCases.map { ($0.rawValue, $0.title) },
+                    selection: $popupBackground
+                )
+
+                ChoiceButtons(
+                    title: "Icon sizes",
+                    choices: PopupIconSize.allCases.map { ($0.rawValue, $0.title) },
+                    selection: $popupIconSize
+                )
+            } header: {
+                sectionHeader("Folder panel")
             }
 
             Section {
@@ -111,7 +107,7 @@ struct SettingsView: View {
                     }
                 }
             } header: {
-                Text("External Drives")
+                sectionHeader("External Drives")
             } footer: {
                 Text("Apps are found on the drive itself and up to three folders down. Anything deeper is added with Choose Apps in the app picker.")
                     .font(.caption)
@@ -141,7 +137,7 @@ struct SettingsView: View {
                     .disabled(UpdateChecker.shared.status == .checking)
                 }
             } header: {
-                Text("Updates")
+                sectionHeader("Updates")
             }
         }
         .formStyle(.grouped)
@@ -173,5 +169,41 @@ struct SettingsView: View {
                 excludedVolumeNames = VolumeScanSettings.excludedVolumeNames
             }
         )
+    }
+}
+
+/// A row of buttons where one is selected, in the brand red. Stands in for a
+/// radio group.
+private struct ChoiceButtons: View {
+    let title: String
+    let choices: [(id: String, title: String)]
+    @Binding var selection: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+            HStack(spacing: 6) {
+                ForEach(choices, id: \.id) { choice in
+                    let selected = selection == choice.id
+                    Button {
+                        selection = choice.id
+                    } label: {
+                        Text(choice.title)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(selected ? Color.white : Color.primary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(selected ? AppColors.brand : Color.white.opacity(0.08))
+                            )
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .cursor(.pointingHand)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+        }
     }
 }

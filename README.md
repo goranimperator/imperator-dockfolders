@@ -148,11 +148,8 @@ default.
 
 - **Open at Login** is in **Settings** and drives an `SMAppService` registration.
 - **Settings → General → Show main window on launch** (on by default) opens the main window when the app starts. With it off the app starts in the background and only the Dock folders show.
-- **Settings → Folder panel → Icon sizes** sets the size of the icons in the popup: XS (40pt), S (52pt), M (64pt, the default), L (76pt) or XL (88pt). Names scale with them, and the popup grows or shrinks to fit. It applies the next time the popup opens.
-- **Settings → Folder panel → Dark tint** (on by default) puts a dark tint under the popup's glass. Off
-  gives plain glass. The popup answers two private AppKit questions so the glass keeps its lens
-  look while the app is in the background; if a macOS update stops AppKit asking, the glass
-  looks frosted instead and nothing else breaks.
+- **Settings → Folder panel → Icon sizes** sets the size of the icons in the popup: XS (40pt), S (52pt, the default), M (64pt, the size the popup had before this setting), L (76pt) or XL (88pt). Names scale with them, and the popup grows or shrinks to fit. It applies the next time the popup opens.
+- **Settings → Folder panel → Background** sets what the popup is made of: **Glass** (clear Liquid Glass, tinted darker as you move the Liquid Glass slider in System Settings → Appearance toward tinted), **Frost** (frosted glass) or **Dark frost** (frosted glass over a dark fill, the default). The popup answers two private AppKit questions so the glass keeps its lens look while the app is in the background; if a macOS update stops AppKit asking, the glass looks frosted instead and nothing else breaks.
 - **Add Folder** in the sidebar, then **Add Apps** to pick from everything installed.
 - **External drives** are scanned too, on the drive itself and up to three folders down. Turn
   the scan off, or switch off one drive at a time, in **Settings → External Drives**. **Choose

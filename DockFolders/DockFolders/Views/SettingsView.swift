@@ -63,12 +63,33 @@ struct SettingsView: View {
                     .toggleStyle(.switch)
                     .tint(AppColors.brand)
 
-                Picker("Icon sizes", selection: $popupIconSize) {
-                    ForEach(PopupIconSize.allCases) { size in
-                        Text(size.title).tag(size.rawValue)
+                // Own buttons, not a radio-group Picker: the Picker wrote a
+                // different value into the stored setting when the window opened.
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Icon sizes")
+                    HStack(spacing: 6) {
+                        ForEach(PopupIconSize.allCases) { size in
+                            let selected = popupIconSize == size.rawValue
+                            Button {
+                                popupIconSize = size.rawValue
+                            } label: {
+                                Text(size.title)
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(selected ? Color.white : Color.primary)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 6)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            .fill(selected ? AppColors.brand : Color.white.opacity(0.08))
+                                    )
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .cursor(.pointingHand)
+                            .accessibilityAddTraits(selected ? .isSelected : [])
+                        }
                     }
                 }
-                .pickerStyle(.radioGroup)
             }
 
             Section {

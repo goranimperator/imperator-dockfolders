@@ -71,6 +71,31 @@ enum PopupIconSize: String, CaseIterable, Identifiable {
         }
     }
 
+    /// The folder name at the top. Only the two smallest sizes shrink it: a 20pt
+    /// title over a 224pt-wide panel crowds the icons.
+    var headerFont: CGFloat {
+        switch self {
+        case .xs: 16
+        case .s: 18
+        case .m, .l, .xl: 20
+        }
+    }
+
+    /// Space between the folder name and the first row. Not constant, because
+    /// the icon art sits inside its frame with a margin that grows with the
+    /// icon: this is measured per size so the name looks centred between the
+    /// top edge of the panel and the first row of icons. It goes below zero for
+    /// the large sizes, where the margin on its own is more than the gap.
+    var headerGap: CGFloat {
+        switch self {
+        case .xs: 3
+        case .s: 2
+        case .m: 0
+        case .l: -1
+        case .xl: -2
+        }
+    }
+
     /// The width of one cell, and of the empty placeholder that keeps a short
     /// page aligned.
     var cellWidth: CGFloat {
@@ -507,9 +532,9 @@ struct FolderPopupView: View {
     var body: some View {
         VStack(spacing: 0) {
             Text(folder.name)
-                .font(.system(size: 20, weight: .regular))
+                .font(.system(size: iconSize.headerFont, weight: .regular))
                 .foregroundStyle(.white.opacity(0.85))
-                .padding(.bottom, 10)
+                .padding(.bottom, iconSize.headerGap)
 
             if pages.isEmpty {
                 VStack(spacing: 8) {

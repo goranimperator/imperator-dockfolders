@@ -1,6 +1,7 @@
 Choose the size of the icons in the Dock popup.
 
 - **Settings → Folder panel → Icon sizes**: XS, S, M, L or XL. M is the default and the size the popup had before. Names scale with the icons and the popup grows or shrinks to fit. A change shows the next time the popup opens.
+- The **Options** row in the sidebar no longer shows a pointer cursor.
 - The Settings section for the popup is now called **Folder panel**, and **Show main window on launch** sits under **Open at login** in General.
 
 Requires macOS 26 or later, Apple silicon. Built against the macOS 27 SDK and tested on

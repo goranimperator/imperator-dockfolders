@@ -131,7 +131,6 @@ struct ContentView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
-            .cursor(.pointingHand)
             .onHover { h in
                 withAnimation(.easeInOut(duration: 0.1)) {
                     optionsHovered = h

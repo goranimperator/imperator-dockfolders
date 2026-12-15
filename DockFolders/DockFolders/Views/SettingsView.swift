@@ -4,6 +4,7 @@ import ServiceManagement
 struct SettingsView: View {
     @AppStorage("showMainWindow") private var showMainWindow: Bool = true
     @AppStorage("popupDarkTint") private var popupDarkTint: Bool = true
+    @AppStorage(PopupIconSize.storageKey) private var popupIconSize: String = PopupIconSize.default.rawValue
     @AppStorage(VolumeScanSettings.scanEnabledKey) private var scanExternalDrives: Bool = true
     @AppStorage(UpdateChecker.enabledKey) private var checkForUpdates: Bool = true
     @State private var openAtLogin = SMAppService.mainApp.status == .enabled
@@ -51,18 +52,23 @@ struct SettingsView: View {
                             openAtLogin = SMAppService.mainApp.status == .enabled
                         }
                     }
-            }
 
-            Section("Popup") {
-                Toggle("Dark tint", isOn: $popupDarkTint)
-                    .toggleStyle(.switch)
-                    .tint(AppColors.brand)
-            }
-
-            Section("Window") {
                 Toggle("Show main window on launch", isOn: $showMainWindow)
                     .toggleStyle(.switch)
                     .tint(AppColors.brand)
+            }
+
+            Section("Folder panel") {
+                Toggle("Dark tint", isOn: $popupDarkTint)
+                    .toggleStyle(.switch)
+                    .tint(AppColors.brand)
+
+                Picker("Icon sizes", selection: $popupIconSize) {
+                    ForEach(PopupIconSize.allCases) { size in
+                        Text(size.title).tag(size.rawValue)
+                    }
+                }
+                .pickerStyle(.radioGroup)
             }
 
             Section {

@@ -1,8 +1,7 @@
-A fix for the popup's edges.
+Choose the size of the icons in the Dock popup.
 
-- The Dock popup no longer shows a faint dark rectangle with square corners around the rounded panel. Liquid Glass drew a shadow over the whole window, and the popup is now cut to its own outline: the panel and its triangle, nothing else.
-- The dark tint is drawn only inside that outline. **Settings → Popup → Dark tint** still turns it on and off.
-- The popup has no shadow around it.
+- **Settings → Folder panel → Icon sizes**: XS, S, M, L or XL. M is the default and the size the popup had before. Names scale with the icons and the popup grows or shrinks to fit. A change shows the next time the popup opens.
+- The Settings section for the popup is now called **Folder panel**, and **Show main window on launch** sits under **Open at login** in General.
 
 Requires macOS 26 or later, Apple silicon. Built against the macOS 27 SDK and tested on
 macOS 27 only: macOS 26 is expected to work but has not been verified.

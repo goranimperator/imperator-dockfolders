@@ -38,6 +38,55 @@ nonisolated struct PopupShape: Shape {
     }
 }
 
+/// Icon size in the folder panel. M is the original size and the default. The
+/// cell width follows the icon so names keep the same room under it, and the
+/// panel grows or shrinks with it. Stored as the raw value under `popupIconSize`.
+enum PopupIconSize: String, CaseIterable, Identifiable {
+    case xs, s, m, l, xl
+
+    static let storageKey = "popupIconSize"
+    static let `default` = PopupIconSize.m
+
+    var id: String { rawValue }
+
+    var title: String { rawValue.uppercased() }
+
+    var icon: CGFloat {
+        switch self {
+        case .xs: 40
+        case .s: 52
+        case .m: 64
+        case .l: 76
+        case .xl: 88
+        }
+    }
+
+    var labelFont: CGFloat {
+        switch self {
+        case .xs: 9
+        case .s: 10
+        case .m: 11
+        case .l: 12
+        case .xl: 13
+        }
+    }
+
+    /// The width of one cell, and of the empty placeholder that keeps a short
+    /// page aligned.
+    var cellWidth: CGFloat {
+        switch self {
+        case .xs: 60
+        case .s: 72
+        case .m: 88
+        case .l: 104
+        case .xl: 120
+        }
+    }
+
+    /// Names stay 4pt inside the cell on both sides.
+    var labelWidth: CGFloat { cellWidth - 4 }
+}
+
 class PopupPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
@@ -404,6 +453,9 @@ struct FolderPopupView: View {
 
     @AppStorage("cutAppNames") private var cutAppNames: Bool = false
     @AppStorage("popupDarkTint") private var popupDarkTint: Bool = true
+    @AppStorage(PopupIconSize.storageKey) private var iconSizeRaw: String = PopupIconSize.default.rawValue
+
+    private var iconSize: PopupIconSize { PopupIconSize(rawValue: iconSizeRaw) ?? .default }
     @State private var currentPage = 0
     @State private var hoveredApp: String?
     /// True while a page animation is in flight. Hover is ignored during that
@@ -438,12 +490,12 @@ struct FolderPopupView: View {
         }
     }
 
-    /// Every cell is a fixed 88pt wide (see appCell) and every page is padded out
+    /// Every cell is a fixed width (see appCell) and every page is padded out
     /// to itemsPerPage, so a page's width is known without measuring. The
     /// carousel needs it to offset by exactly one page.
     private var pageWidth: CGFloat {
         let cols = CGFloat(max(folder.gridConfig.columns, 1))
-        return cols * 88 + (cols - 1) * Self.columnSpacing + Self.gridExtra
+        return cols * iconSize.cellWidth + (cols - 1) * Self.columnSpacing + Self.gridExtra
     }
 
     /// Guards against a stale page index after apps are removed from the folder,
@@ -622,7 +674,7 @@ struct FolderPopupView: View {
                             appCell(apps[index])
                                 .id(apps[index].id)
                         } else {
-                            Color.clear.frame(width: 88).frame(maxHeight: .infinity)
+                            Color.clear.frame(width: iconSize.cellWidth).frame(maxHeight: .infinity)
                         }
                     }
                 }
@@ -643,22 +695,22 @@ struct FolderPopupView: View {
             Image(nsImage: app.icon)
                 .resizable()
                 .aspectRatio(contentMode: .fit)
-                .frame(width: 64, height: 64)
+                .frame(width: iconSize.icon, height: iconSize.icon)
                 .shadow(color: .black.opacity(0.25), radius: 3, y: 1.5)
                 .scaleEffect(isHovered ? 1.06 : 1.0)
                 .animation(.easeOut(duration: 0.12), value: isHovered)
 
             Text(displayName)
-                .font(.system(size: 11))
+                .font(.system(size: iconSize.labelFont))
                 .lineLimit(textLines)
                 .truncationMode(.tail)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.white.opacity(isHovered ? 1.0 : 0.9))
                 .animation(.easeOut(duration: 0.12), value: isHovered)
-                .frame(maxWidth: 84)
+                .frame(maxWidth: iconSize.labelWidth)
         }
         .padding(.vertical, 6)
-        .frame(width: 88)
+        .frame(width: iconSize.cellWidth)
         .frame(maxHeight: .infinity, alignment: .top)
         .contentShape(Rectangle())
         .onHover { hovering in

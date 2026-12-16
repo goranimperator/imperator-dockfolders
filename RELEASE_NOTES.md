@@ -1,8 +1,6 @@
-Choose what the Dock popup is made of.
+The popup's corners now match macOS 27 windows.
 
-- **Settings → Folder panel → Background** replaces the Dark tint switch with three choices: **Glass** (clear Liquid Glass that follows the Liquid Glass slider in System Settings, Appearance), **Frost** (frosted glass) and **Dark frost** (frosted glass over a dark fill, the default and what Dark tint on gave before).
-- Icon sizes now default to **S**. M is the size the popup had before sizes existed, and is still there.
-- In Settings, each section title now starts at the left edge of the section's rounded background instead of being indented.
+- The Dock popup's corner radius is 17pt (was 18). macOS 27 gives every window one radius, and the corners of the Finder, TextEdit and Claude windows match this value best when drawn with the same continuous curve.
 
 Requires macOS 26 or later, Apple silicon. Built against the macOS 27 SDK and tested on
 macOS 27 only: macOS 26 is expected to work but has not been verified.

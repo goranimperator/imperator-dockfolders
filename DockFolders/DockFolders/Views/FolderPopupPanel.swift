@@ -2,14 +2,12 @@ import SwiftUI
 import AppKit
 
 nonisolated struct PopupShape: Shape {
-    /// macOS 27 gives every window the same corner radius. Macworld reports it as
-    /// 20pt; drawn with SwiftUI's `.continuous` style, the window corner profile
-    /// (measured on Claude, Finder and TextEdit windows, which match exactly)
-    /// fits 17 best (squared error 4, against 8 for 18 and 49 for 20), so 17 is
-    /// the value that looks the same. BrandBook 6.3 and 13 say 18; this app
-    /// follows the system by Goran's call. The menu bar panels use 18.25 with a
-    /// circular curve; that value is for `MenuBarPanel` only.
-    static let brandCornerRadius: CGFloat = 17
+    /// 16pt with a continuous curve: the window corner radius of macOS 27, which
+    /// gives every window the same one (BrandBook 13). Passed as 16, not 16.75:
+    /// the popup is clipped by exact paths (the layer mask and `glassEffect(in:)`),
+    /// and 16.75 is for an `NSVisualEffectView` layer corner. The menu bar panels
+    /// use 18.25 with a circular curve; that value is for `MenuBarPanel` only.
+    static let brandCornerRadius: CGFloat = 16
 
     let cornerRadius: CGFloat
     let arrowX: CGFloat

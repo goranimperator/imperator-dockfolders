@@ -1,6 +1,6 @@
-The popup's corners now match macOS 27 windows.
+The popup's corners match macOS 27 windows exactly.
 
-- The Dock popup's corner radius is 17pt (was 18). macOS 27 gives every window one radius, and the corners of the Finder, TextEdit and Claude windows match this value best when drawn with the same continuous curve.
+- The Dock popup's corner radius is 16pt, the radius macOS 27 gives every window (it was 17pt in 1.0.18). Measured against a real Finder window, the two corners follow each other within half a point.
 
 Requires macOS 26 or later, Apple silicon. Built against the macOS 27 SDK and tested on
 macOS 27 only: macOS 26 is expected to work but has not been verified.

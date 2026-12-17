@@ -182,13 +182,12 @@ struct ContentView: View {
                     if store.hasAnyCustomLabels() {
                         optionRow(
                             "Reset app names",
-                            titleStyle: AnyShapeStyle(AppColors.brand),
                             detail: "Removes the names you typed in every folder. Each app gets its own name back."
                         ) {
                             PillIconButton(
                                 systemImage: "arrow.counterclockwise",
-                                backgroundColor: AppColors.brand,
-                                iconColor: .white
+                                backgroundColor: .white,
+                                iconColor: .black
                             ) {
                                 showResetNamesAlert = true
                             }

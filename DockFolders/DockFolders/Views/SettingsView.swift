@@ -117,7 +117,7 @@ struct SettingsView: View {
             Section {
                 Toggle("Check for updates", isOn: $checkForUpdates)
                     .toggleStyle(.switch)
-                    .tint(.white)
+                    .tint(AppColors.brand)
                     .onChange(of: checkForUpdates) { _, on in
                         if on { UpdateChecker.shared.checkIfDue() }
                     }

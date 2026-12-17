@@ -117,7 +117,7 @@ struct SettingsView: View {
             Section {
                 Toggle("Check for updates", isOn: $checkForUpdates)
                     .toggleStyle(.switch)
-                    .tint(AppColors.brand)
+                    .tint(.white)
                     .onChange(of: checkForUpdates) { _, on in
                         if on { UpdateChecker.shared.checkIfDue() }
                     }
@@ -129,6 +129,7 @@ struct SettingsView: View {
                     Spacer()
                     if let update = UpdateChecker.shared.available {
                         Button("Download") { UpdateChecker.open(update.page) }
+                            .tint(.white)
                     }
                     HoverButton(action: { Task { await UpdateChecker.shared.check() } }) {
                         Text("Check Now")

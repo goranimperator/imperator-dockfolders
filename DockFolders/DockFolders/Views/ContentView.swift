@@ -88,7 +88,7 @@ struct ContentView: View {
         HStack(spacing: 10) {
             Image(systemName: "arrow.down.circle.fill")
                 .font(.system(size: 16))
-                .foregroundStyle(AppColors.brand)
+                .foregroundStyle(.primary)
             VStack(alignment: .leading, spacing: 1) {
                 Text("Version \(update.version) is out")
                     .font(.system(size: 12, weight: .medium))
@@ -100,6 +100,7 @@ struct ContentView: View {
             Button("Download") { UpdateChecker.open(update.page) }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+                .tint(.white)
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 10)

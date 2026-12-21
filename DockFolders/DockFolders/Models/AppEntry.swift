@@ -8,7 +8,15 @@ struct AppEntry: Identifiable, Hashable {
     let localURL: URL
     let icon: NSImage
 
-    private static var iconCache: [String: NSImage] = [:]
+    private static var iconCache: [String: (stamp: Date?, icon: NSImage)] = [:]
+
+    /// When the app's `Info.plist` last changed. An update rewrites it, so a
+    /// cached icon whose stamp differs is from before the update and is drawn
+    /// again. A few file system questions per app, no file read.
+    nonisolated static func iconStamp(of path: String) -> Date? {
+        let plist = URL(filePath: path).resolvingSymlinksInPath().appending(path: "Contents/Info.plist")
+        return try? plist.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+    }
 
     static func clearIconCache() {
         iconCache.removeAll()
@@ -18,12 +26,13 @@ struct AppEntry: Identifiable, Hashable {
     }
 
     private static func cachedIcon(forFile path: String) -> NSImage {
-        if let cached = iconCache[path] { return cached }
+        let stamp = iconStamp(of: path)
+        if let cached = iconCache[path], cached.stamp == stamp { return cached.icon }
         // BrandBook 22.2: resolve symlinks before reading the icon so Cryptex-
         // mounted apps return the correct appearance-aware artwork.
         let resolved = URL(filePath: path, directoryHint: .checkFileSystem).resolvingSymlinksInPath().fileSystemPath
         let icon = NSWorkspace.shared.icon(forFile: resolved)
-        iconCache[path] = icon
+        iconCache[path] = (stamp, icon)
         return icon
     }
 
@@ -51,6 +60,8 @@ struct AppEntry: Identifiable, Hashable {
 /// One popup icon: an app at a popup icon size on a display scale.
 nonisolated struct PopupIconKey: Hashable, Sendable {
     let path: String
+    /// `AppEntry.iconStamp(of:)`, so an updated app draws its new icon.
+    let stamp: Date?
     let points: CGFloat
     let scale: CGFloat
 }
@@ -69,12 +80,12 @@ extension AppEntry {
     /// popup draws the workspace icon meanwhile. Keyed by the app's id, which
     /// is its path.
     static func popupIcon(for app: AppEntry, points: CGFloat, scale: CGFloat) -> NSImage? {
-        popupIcons[PopupIconKey(path: app.id, points: points, scale: scale)]
+        popupIcons[PopupIconKey(path: app.id, stamp: iconStamp(of: app.id), points: points, scale: scale)]
     }
 
     /// Draws the bitmaps of `apps` not drawn yet, off the main thread.
     static func warmPopupIcons(for apps: [AppEntry], points: CGFloat, scale: CGFloat) {
-        let wanted = Set(apps.map { PopupIconKey(path: $0.id, points: points, scale: scale) })
+        let wanted = Set(apps.map { PopupIconKey(path: $0.id, stamp: iconStamp(of: $0.id), points: points, scale: scale) })
             .subtracting(popupIcons.keys)
             .subtracting(popupIconsInFlight)
         guard !wanted.isEmpty else { return }
@@ -85,6 +96,10 @@ extension AppEntry {
             guard generation == popupIconGeneration else { return }
             popupIconsInFlight.subtract(wanted)
             for (key, bitmap) in drawn where popupIcons[key] == nil {
+                // The app's icon from before an update is not wanted again.
+                popupIcons = popupIcons.filter {
+                    !($0.key.path == key.path && $0.key.points == key.points && $0.key.scale == key.scale)
+                }
                 popupIcons[key] = NSImage(cgImage: bitmap, size: NSSize(width: key.points, height: key.points))
             }
         }

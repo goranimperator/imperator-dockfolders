@@ -1,6 +1,15 @@
 import SwiftUI
 import AppKit
 
+/// A left button press seen by the Dock click tap, in its top-left coordinates.
+struct DockPress {
+    let location: CGPoint
+    /// `CGEvent.timestamp`, nanoseconds.
+    let time: UInt64
+    /// Command or Control was held.
+    let modified: Bool
+}
+
 @MainActor
 class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let store = FolderStore()
@@ -59,6 +68,21 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return true
     }
 
+    /// A Dock change still in the queue finishes before the app quits: quit
+    /// halfway through a rename and the Dock kept a dead tile. Ten seconds at
+    /// most, so a Dock that never answers cannot hold the quit for good.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard !DockController.shared.isIdle else { return .terminateNow }
+        Task {
+            let deadline = ContinuousClock.now + .seconds(10)
+            while !DockController.shared.isIdle, ContinuousClock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+
     func windowWillClose(_ notification: Notification) {
         mainWindow = nil
     }
@@ -66,8 +90,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls {
             guard url.scheme == "dockfolders", url.host(percentEncoded: false) == "open" else { continue }
+            // `pathComponents` is already decoded: decoding again turned a name
+            // holding a literal "%41" into "A".
             let name = url.pathComponents.dropFirst().joined(separator: "/")
-                .removingPercentEncoding ?? ""
             guard !name.isEmpty else { continue }
             openFolderPopup(named: name)
         }
@@ -134,6 +159,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private var clickTap: CFMachPort?
+    /// The folder tile a Command-click went down on, taken from the Dock until
+    /// the button comes up.
+    var commandClickedTile: (name: String, center: NSPoint)?
 
     /// Fast path for Dock clicks. The Dock tile click still makes LaunchServices
     /// spawn the launcher (~100ms to popup); this listen-only CGEvent tap sees
@@ -146,6 +174,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let mask = CGEventMask(
             (1 << CGEventType.leftMouseUp.rawValue) |
             (1 << CGEventType.leftMouseDown.rawValue) |
+            (1 << CGEventType.leftMouseDragged.rawValue) |
             (1 << CGEventType.rightMouseDown.rawValue)
         )
         // The tap's run loop source is on the main run loop (below), so the
@@ -156,19 +185,47 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 switch type {
                 case .leftMouseUp:
                     let location = event.location
-                    MainActor.assumeIsolated { delegate.handleDockClick(topLeft: location) }
+                    let time = event.timestamp
+                    let taken = MainActor.assumeIsolated { () -> Bool in
+                        if let tile = delegate.commandClickedTile {
+                            delegate.commandClickedTile = nil
+                            delegate.openFolderPopup(named: tile.name, knownIconCenter: tile.center)
+                            return true
+                        }
+                        delegate.handleDockClick(topLeft: location, at: time)
+                        return false
+                    }
+                    if taken { return nil }
+                case .leftMouseDragged:
+                    if MainActor.assumeIsolated({ delegate.commandClickedTile != nil }) { return nil }
                 case .leftMouseDown, .rightMouseDown:
                     let location = event.location
                     let isLeft = type == .leftMouseDown
-                    MainActor.assumeIsolated {
-                        if isLeft { delegate.lastLeftMouseDown = location }
+                    let command = event.flags.contains(.maskCommand) && !event.flags.contains(.maskControl)
+                    let press = DockPress(location: location, time: event.timestamp,
+                                          modified: !event.flags.intersection([.maskCommand, .maskControl]).isEmpty)
+                    let taken = MainActor.assumeIsolated { () -> Bool in
+                        if isLeft { delegate.lastLeftMouseDown = press }
                         let screenH = NSScreen.screens.first?.frame.height ?? 0
-                        FolderPopupController.shared.handleGlobalMouseDown(
-                            screenPoint: NSPoint(x: location.x, y: screenH - location.y)
-                        )
+                        let point = NSPoint(x: location.x, y: screenH - location.y)
+                        FolderPopupController.shared.handleGlobalMouseDown(screenPoint: point)
+                        // Command-click on a folder's tile: the Dock would show the
+                        // launcher in the Finder. The press is kept from the Dock and
+                        // opens the popup on release, as a plain click does (Goran,
+                        // 2026-12-21). Every other press goes on untouched.
+                        guard isLeft, command else { return false }
+                        let names = Set(delegate.store.folders.map(\.name))
+                        guard let tile = DockIconLocator.shared.folderTile(at: point, matching: names) else { return false }
+                        delegate.commandClickedTile = tile
+                        return true
                     }
+                    if taken { return nil }
                 case .tapDisabledByTimeout, .tapDisabledByUserInput:
-                    MainActor.assumeIsolated { delegate.reenableClickTap() }
+                    // A press taken from the Dock may have lost its release.
+                    MainActor.assumeIsolated {
+                        delegate.commandClickedTile = nil
+                        delegate.reenableClickTap()
+                    }
                 default:
                     break
                 }
@@ -178,7 +235,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard let tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
             place: .tailAppendEventTap,
-            options: .listenOnly,
+            // Not listen-only: a Command-click on a folder's tile is taken from the
+            // Dock (above). Every other event is passed on as it came.
+            options: .defaultTap,
             eventsOfInterest: mask,
             callback: callback,
             userInfo: Unmanaged.passUnretained(self).toOpaque()
@@ -193,16 +252,24 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let tap = clickTap { CGEvent.tapEnable(tap: tap, enable: true) }
     }
 
-    /// Where the last left button press went down, in the tap's top-left
-    /// coordinates. A mouse-up only counts as a Dock click if it came up near it.
-    var lastLeftMouseDown: CGPoint?
+    /// The last left button press. A mouse-up only counts as a Dock click if
+    /// it came up near it, soon, with no modifier key held.
+    var lastLeftMouseDown: DockPress?
 
-    private func handleDockClick(topLeft: CGPoint) {
+    /// Held this long, a press on a Dock tile opens the Dock's own menu.
+    private static let longPress: UInt64 = 400_000_000
+
+    private func handleDockClick(topLeft: CGPoint, at time: UInt64) {
         // A click presses and releases in one place. A drag that started
         // somewhere else and ended over a tile, such as a page swipe in the
         // popup or a Dock item being rearranged, is not a click on that tile.
-        guard let down = lastLeftMouseDown,
-              hypot(down.x - topLeft.x, down.y - topLeft.y) < 12 else { return }
+        // Nor is a press the Dock takes for itself: Cmd shows the launcher in
+        // the Finder, Control and a long press show the Dock's menu. None of
+        // them runs the launcher, so the popup
+        // stays shut, as it does when the launcher path is the only one.
+        guard let down = lastLeftMouseDown, !down.modified,
+              time >= down.time, time - down.time < Self.longPress,
+              hypot(down.location.x - topLeft.x, down.location.y - topLeft.y) < 12 else { return }
         let screenH = NSScreen.screens.first?.frame.height ?? 0
         let point = NSPoint(x: topLeft.x, y: screenH - topLeft.y)
         let names = Set(store.folders.map(\.name))

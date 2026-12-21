@@ -7,8 +7,13 @@ struct FolderListView: View {
     @Environment(FolderStore.self) private var store
     @Binding var selectedFolder: DockFolder?
     @State private var folderToDelete: DockFolder?
-    @State private var editingFolder: DockFolder?
+    /// The id of the folder whose name is being edited. An id, not a folder value:
+    /// a reload while the field is open would make a stored value stale, and the
+    /// field would vanish and commit through it.
+    @State private var editingFolderID: String?
     @State private var editedName: String = ""
+    /// Why the last rename or delete failed, shown in an alert.
+    @State private var failure: (title: String, message: String)?
     @FocusState private var isRenameFieldFocused: Bool
 
     /// Brandbook 7.18, the house settle, for the VoiceOver moves.
@@ -43,7 +48,7 @@ struct FolderListView: View {
                 .reorderable()
             }
             .padding(.vertical, Self.gap / 2)
-            .reorderContainer(for: DockFolder.self, isEnabled: store.folders.count > 1 && editingFolder == nil) { difference in
+            .reorderContainer(for: DockFolder.self, isEnabled: store.folders.count > 1 && editingFolderID == nil) { difference in
                 var next = store.folders
                 difference.apply(to: &next)
                 // Also for a drop back into its own place: the row glides there.
@@ -62,8 +67,8 @@ struct FolderListView: View {
         }
         .frame(minWidth: 200)
         .onChange(of: isRenameFieldFocused) { _, focused in
-            if !focused, let folder = editingFolder {
-                commitRename(folder)
+            if !focused, let id = editingFolderID {
+                commitRename(id)
             }
         }
         .alert("Delete folder?", isPresented: Binding(
@@ -73,17 +78,29 @@ struct FolderListView: View {
             Button("Cancel", role: .cancel) { folderToDelete = nil }
             Button("Delete", role: .destructive) {
                 if let folder = folderToDelete {
-                    try? store.deleteFolder(folder)
-                    if selectedFolder == folder {
-                        selectedFolder = nil
-                    }
                     folderToDelete = nil
+                    do {
+                        try store.deleteFolder(folder)
+                        if selectedFolder?.id == folder.id {
+                            selectedFolder = nil
+                        }
+                    } catch {
+                        failure = ("Could not delete the folder", error.localizedDescription)
+                    }
                 }
             }
         } message: {
             if let folder = folderToDelete {
                 Text("The folder \"\(folder.name)\" and all shortcuts in it will be deleted. The original apps are not affected.")
             }
+        }
+        .alert(failure?.title ?? "", isPresented: Binding(
+            get: { failure != nil },
+            set: { if !$0 { failure = nil } }
+        )) {
+            Button("OK") { failure = nil }
+        } message: {
+            Text(failure?.message ?? "")
         }
     }
 
@@ -99,16 +116,16 @@ struct FolderListView: View {
 
             glyph("folder")
 
-            if editingFolder == folder {
+            if editingFolderID == folder.id {
                 TextField("Folder name", text: $editedName)
-                .onSubmit { commitRename(folder) }
+                .onSubmit { commitRename(folder.id) }
                 .textFieldStyle(.bordered)
                 .textInputBorderShape(.roundedRectangle)
                 .focused($isRenameFieldFocused)
                 // Focused once the field is in the window (brandbook 19).
                 .onAppear { isRenameFieldFocused = true }
                 // Escape keeps the old name (brandbook 19).
-                .onExitCommand { editingFolder = nil }
+                .onExitCommand { editingFolderID = nil }
             } else {
                 VStack(alignment: .leading, spacing: 2) {
                     // Brandbook 7.5: names in a row are 13pt.
@@ -126,13 +143,13 @@ struct FolderListView: View {
                 .contentShape(Rectangle())
                 .simultaneousGesture(TapGesture(count: 2).onEnded {
                     editedName = folder.name
-                    editingFolder = folder
+                    editingFolderID = folder.id
                 })
             }
 
             Spacer()
 
-            if editingFolder != folder {
+            if editingFolderID != folder.id {
                 // Brandbook 7.5: the tools are always shown, in the text colour, and
                 // nothing in the row changes under the pointer.
                 HStack(spacing: Self.itemGap) {
@@ -204,17 +221,19 @@ struct FolderListView: View {
         withAnimation(Self.settle) { store.reorderFolders(to: next) }
     }
 
-    private func commitRename(_ folder: DockFolder) {
+    /// Commits through the folder as it is now, looked up by id.
+    private func commitRename(_ id: String) {
         let trimmed = editedName.trimmingCharacters(in: .whitespacesAndNewlines)
-        editingFolder = nil
-        guard !trimmed.isEmpty, trimmed != folder.name else { return }
+        editingFolderID = nil
+        guard let folder = store.folders.first(where: { $0.id == id }),
+              !trimmed.isEmpty, trimmed != folder.name else { return }
         do {
             try store.renameFolder(folder, to: trimmed)
-            if selectedFolder?.name == folder.name {
+            if selectedFolder?.id == folder.id {
                 selectedFolder = store.folders.first { $0.name == trimmed }
             }
         } catch {
-            // The rename failed: the name reverts on the next reload.
+            failure = ("Could not rename the folder", error.localizedDescription)
         }
     }
 }

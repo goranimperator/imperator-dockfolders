@@ -159,7 +159,7 @@ struct ContentView: View {
                     ) {
                         // Scaled from its trailing edge, so the drawn switch ends where
                         // the pills below end (7.2).
-                        Toggle("", isOn: $cutAppNames)
+                        Toggle("Cut app names", isOn: $cutAppNames)
                             .toggleStyle(.switch)
                             .scaleEffect(0.55, anchor: .trailing)
                             .tint(AppColors.brand)
@@ -198,6 +198,7 @@ struct ContentView: View {
                                 showResetNamesAlert = true
                             }
                             .help("Reset all custom app names")
+                            .accessibilityLabel("Reset app names")
                         }
                     }
                 }
@@ -281,6 +282,8 @@ struct NewFolderSheet: View {
 
     private func create() {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Return reaches here with the Create button disabled.
+        guard !trimmed.isEmpty else { return }
         do {
             try store.createFolder(name: trimmed)
             selectedFolder?.wrappedValue = store.folders.first { $0.name == trimmed }

@@ -6,7 +6,10 @@ import System
 /// UserDefaults so the settings pane and the scan read the same values.
 nonisolated enum VolumeScanSettings {
     static let scanEnabledKey = "scanExternalDrives"
+    /// Names switched off before 2026-12-21, read for a drive with no choice of its own.
     static let excludedVolumesKey = "excludedVolumeNames"
+    /// Each drive's own switch, by its id: true scans it.
+    static let volumeChoicesKey = "volumeScanChoices"
 
     /// On by default: an app on an external disk is unreachable from the picker
     /// otherwise, and the scan below is depth-capped. `bool(forKey:)` reports
@@ -16,26 +19,27 @@ nonisolated enum VolumeScanSettings {
         set { UserDefaults.standard.set(newValue, forKey: scanEnabledKey) }
     }
 
-    /// Volume names the user switched off individually. Keyed by name rather
-    /// than mount path because the path is just /Volumes/<name>, and the name
-    /// is what the user sees in Settings and in Finder.
-    static var excludedVolumeNames: Set<String> {
-        get { Set(UserDefaults.standard.stringArray(forKey: excludedVolumesKey) ?? []) }
-        set { UserDefaults.standard.set(newValue.sorted(), forKey: excludedVolumesKey) }
+    /// A drive's id: its volume UUID, which stays when the drive is renamed and
+    /// tells two drives with one name apart. The name for a volume without one.
+    /// Kept by id, the choice also stays while the drive is unplugged.
+    static func id(for volume: URL) -> String {
+        let uuid = try? volume.resourceValues(forKeys: [.volumeUUIDStringKey]).volumeUUIDString
+        return uuid ?? "name:" + AppDiscovery.volumeName(for: volume)
     }
 
-    static func isExcluded(_ volumeName: String) -> Bool {
-        excludedVolumeNames.contains(volumeName)
+    /// Whether the user switched this drive off. A drive with no choice of its
+    /// own follows the switch its name had before choices were kept by id.
+    static func isExcluded(_ volume: URL) -> Bool {
+        let choices = UserDefaults.standard.dictionary(forKey: volumeChoicesKey) as? [String: Bool] ?? [:]
+        if let scan = choices[id(for: volume)] { return !scan }
+        let oldNames = Set(UserDefaults.standard.stringArray(forKey: excludedVolumesKey) ?? [])
+        return oldNames.contains(AppDiscovery.volumeName(for: volume))
     }
 
-    static func setExcluded(_ excluded: Bool, for volumeName: String) {
-        var names = excludedVolumeNames
-        if excluded {
-            names.insert(volumeName)
-        } else {
-            names.remove(volumeName)
-        }
-        excludedVolumeNames = names
+    static func setScanned(_ scan: Bool, for volume: URL) {
+        var choices = UserDefaults.standard.dictionary(forKey: volumeChoicesKey) as? [String: Bool] ?? [:]
+        choices[id(for: volume)] = scan
+        UserDefaults.standard.set(choices, forKey: volumeChoicesKey)
     }
 }
 
@@ -134,7 +138,7 @@ nonisolated class AppDiscovery {
     }
 
     private static func scannableVolumes() -> [URL] {
-        externalVolumes().filter { !VolumeScanSettings.isExcluded(volumeName(for: $0)) }
+        externalVolumes().filter { !VolumeScanSettings.isExcluded($0) }
     }
 
     /// Recursive scan of `dir`. Top-level .app bundles are added directly;

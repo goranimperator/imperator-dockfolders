@@ -152,12 +152,13 @@ default.
 - **Settings → Folder panel → Background** sets what the popup is made of: **Glass** (clear Liquid Glass, tinted darker as you move the Liquid Glass slider in System Settings → Appearance toward tinted), **Frost** (frosted glass) or **Dark frost** (frosted glass over a dark fill, the default). The popup answers two private AppKit questions so the glass keeps its lens look while the app is in the background; if a macOS update stops AppKit asking, the glass looks frosted instead and nothing else breaks.
 - **Add Folder** in the sidebar, then **Add Apps** to pick from everything installed.
 - **External drives** are scanned too, on the drive itself and up to three folders down. Turn
-  the scan off, or switch off one drive at a time, in **Settings → External Drives**. **Choose
+  the scan off, or switch off one drive at a time, in **Settings → External Drives**; each
+  drive keeps its own switch, even next to another drive with the same name. **Choose
   Apps** in the picker opens a file dialog and reaches an app anywhere, however deep and on any
   volume.
 - **Double-click** a folder name or an app label to rename it. Return or a click elsewhere saves
-  the new name, and Escape keeps the old one. Custom labels are yours and stay put; the underlying
-  app is untouched.
+  the new name, and Escape keeps the old one. A folder name cannot start with a dot or hold a
+  slash. Custom labels are yours and stay put; the underlying app is untouched.
 - **Arrange** apps the way you would on an iPhone: hold an app (or click **Arrange**) and the
   icons start to wiggle. Drag one and the others move out of its way; hold it at a side edge to
   turn the page. The minus badge at an icon's top left removes it. **Done**, Escape or a click on empty space stops
@@ -165,16 +166,21 @@ default.
 - **Drag** folders in the sidebar to reorder them. Each row has a Dock icon and a delete button.
   Click the Dock icon to add the folder to the Dock or remove it; it is struck through while the
   folder is not in the Dock.
-- **Grid** controls set the columns (2, 3, 4 or 5) and the apps per page (4, 6, 8, 9, 12, 16 or 20;
-  20 fills four columns by five rows). More apps than fit means pages.
-- **Options**, under Add Folder in the sidebar, holds three switches that apply to every
-  folder. **Cut app names** keeps long names to one line in the Dock popup; names you typed
+- **Grid** controls set the columns (2, 3, 4 or 5) and the apps per page. A page is always
+  whole rows, so the sizes on offer follow the columns: 4, 6 or 8 at 2 per row; 6, 9 or 12 at 3;
+  4, 8, 12, 16 or 20 at 4; 5, 10, 15, 20 or 25 at 5. Changing the columns moves the page size to
+  the nearest one on offer. More apps than fit means pages.
+- **Renaming** a folder that is in the Dock keeps its tile where it was in the Dock.
+- **Options**, under Add Folder in the sidebar, holds a switch and two buttons that apply to
+  every folder (Reset app names shows while you have typed names). **Cut app names** keeps long names to one line in the Dock popup; names you typed
   yourself always show in full. **Refresh all folders** rereads every folder and redraws the
   icons, for when an app's icon has changed. **Reset app names** removes every name you typed,
   after asking.
 - **Page** through a folder by swiping sideways on a trackpad, scrolling a mouse wheel, or
   clicking and dragging, in the popup and in the main window alike.
 - **Add to Dock** builds a launcher bundle with the generated icon and drops it into the Dock.
+- A Command-click on a folder in the Dock opens its popup too, instead of showing the folder's
+  launcher in the Finder.
 - **Escape** or a click anywhere outside closes the popup.
 - **Updates**: once a day the app checks GitHub for a newer release. When there is one, a row in
   the sidebar says so with a **Download** button, and you get one notification per new version.
@@ -188,7 +194,7 @@ disk and nothing is moved.
 
 ## Build
 
-Requires Xcode 27 or later. The project builds in Swift 6 language mode, main actor by default,
+Requires Xcode 27.3 or later. The project builds in Swift 6 language mode, main actor by default,
 so the compiler rejects data races. Note the `DEVELOPER_DIR` prefix: a Command Line Tools-only
 setup cannot build this.
 

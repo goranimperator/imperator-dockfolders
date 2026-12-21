@@ -11,8 +11,9 @@ struct SettingsView: View {
     @AppStorage(UpdateChecker.enabledKey) private var checkForUpdates: Bool = true
     @AppStorage(DefaultFolder.key) private var defaultFolder: String = ""
     @Environment(FolderStore.self) private var store
-    @State private var externalVolumeNames: [String] = []
-    @State private var excludedVolumeNames = VolumeScanSettings.excludedVolumeNames
+    @State private var externalVolumes: [ExternalDrive] = []
+    /// Bumped by a drive's switch, so its row reads the stored choice again.
+    @State private var volumeChoicesRevision = 0
 
     /// The window is as tall as its content, so no scrollbar shows. The cap keeps a
     /// long list of mounted drives from making it taller than the screen: past it,
@@ -56,7 +57,7 @@ struct SettingsView: View {
                 HStack(spacing: 8) {
                     Text("Default folder").font(.system(size: 13))
                     Spacer()
-                    Picker("", selection: $defaultFolder) {
+                    Picker("Default folder", selection: $defaultFolder) {
                         Text("None").tag("")
                         ForEach(store.folders) { folder in
                             Text(folder.name).tag(folder.name)
@@ -78,16 +79,16 @@ struct SettingsView: View {
                     footer: "Apps are found on the drive itself and up to three folders down. Anything deeper is added with Choose Apps in the app picker.") {
                 toggleRow("Scan external drives", $scanExternalDrives)
                 if scanExternalDrives {
-                    if externalVolumeNames.isEmpty {
+                    if externalVolumes.isEmpty {
                         rowDivider
                         Text("No external drives connected")
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                             .padding(.vertical, 10)
                     } else {
-                        ForEach(externalVolumeNames, id: \.self) { name in
+                        ForEach(externalVolumes) { drive in
                             rowDivider
-                            toggleRow(name, scanBinding(for: name))
+                            toggleRow(drive.title, scanBinding(for: drive))
                         }
                     }
                 }
@@ -163,7 +164,8 @@ struct SettingsView: View {
         HStack(spacing: 8) {
             Text(label).font(.system(size: 13))
             Spacer()
-            Toggle("", isOn: isOn)
+            // Named for VoiceOver; the visible name is the Text beside it.
+            Toggle(label, isOn: isOn)
                 .toggleStyle(.switch)
                 .scaleEffect(0.55, anchor: .trailing)
                 .tint(AppColors.brand)
@@ -196,20 +198,29 @@ struct SettingsView: View {
     }
 
     private func reloadVolumes() {
-        externalVolumeNames = AppDiscovery.externalVolumes()
-            .map { AppDiscovery.volumeName(for: $0) }
-            .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+        let volumes = AppDiscovery.externalVolumes()
+        let names = volumes.map { AppDiscovery.volumeName(for: $0) }
+        externalVolumes = zip(volumes, names).map { volume, name in
+            // Two drives with one name get their mount folder too ("Backup 1").
+            let shared = names.filter { $0 == name }.count > 1
+            return ExternalDrive(id: VolumeScanSettings.id(for: volume), url: volume,
+                                 title: shared ? "\(name) (\(volume.lastPathComponent))" : name)
+        }
+        .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
     }
 
     /// The switch reads as "scan this drive", so it is the inverse of the stored
-    /// exclusion. Excluding by name keeps the choice when the drive is unplugged,
-    /// which is the only time its row disappears from the list.
-    private func scanBinding(for volumeName: String) -> Binding<Bool> {
+    /// exclusion. Kept by the drive's id, so the choice stays while it is unplugged,
+    /// the only time its row disappears from the list.
+    private func scanBinding(for drive: ExternalDrive) -> Binding<Bool> {
         Binding(
-            get: { !excludedVolumeNames.contains(volumeName) },
-            set: { include in
-                VolumeScanSettings.setExcluded(!include, for: volumeName)
-                excludedVolumeNames = VolumeScanSettings.excludedVolumeNames
+            get: {
+                _ = volumeChoicesRevision
+                return !VolumeScanSettings.isExcluded(drive.url)
+            },
+            set: { scan in
+                VolumeScanSettings.setScanned(scan, for: drive.url)
+                volumeChoicesRevision += 1
             }
         )
     }
@@ -226,7 +237,7 @@ private struct LoginItemRow: View {
             Text("Open at Login").font(.system(size: 13))
             Spacer()
             // A binding with an action, never onChange: only a click writes.
-            Toggle("", isOn: Binding(get: { isOn }, set: { login.set($0) }))
+            Toggle("Open at Login", isOn: Binding(get: { isOn }, set: { login.set($0) }))
                 .toggleStyle(.switch)
                 .scaleEffect(0.55, anchor: .trailing)
                 .tint(AppColors.brand)
@@ -327,4 +338,11 @@ private struct SegmentStyle: ButtonStyle {
             .background { RoundedRectangle(cornerRadius: 6, style: .continuous).fill(fill) }
             .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
+}
+
+/// A mounted external drive as Settings lists it.
+private struct ExternalDrive: Identifiable {
+    let id: String
+    let url: URL
+    let title: String
 }

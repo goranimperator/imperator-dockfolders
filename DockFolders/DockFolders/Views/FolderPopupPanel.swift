@@ -210,6 +210,8 @@ class FolderPopupController {
     /// open only its frame is read, to follow it as the Dock magnifies.
     private var trackedTile: AXUIElement?
     private var lastTileRead: ContinuousClock.Instant?
+    /// When the tracked tile was last looked up again, by `findTileAgain()`.
+    private var lastTileLookup: ContinuousClock.Instant?
     private var trailingTileRead: Task<Void, Never>?
 
     private static func screen(containing point: NSPoint?) -> NSScreen? {
@@ -427,7 +429,7 @@ class FolderPopupController {
         lastTileRead = .now
         guard let panel = panel,
               let tile = trackedTile,
-              let iconCenter = DockIconLocator.shared.center(of: tile)
+              let iconCenter = DockIconLocator.shared.center(of: tile) ?? findTileAgain()
         else { return }
 
         // Looked up per move, not cached: the Dock moves to whichever display
@@ -439,6 +441,18 @@ class FolderPopupController {
         var frame = panel.frame
         frame.origin.x = newX
         panel.setFrame(frame, display: false)
+    }
+
+    /// The tracked tile stopped answering: the Dock restarted while the popup
+    /// was open. Looks the folder's tile up again, at most once a second, since
+    /// a lookup can walk the whole Dock.
+    private func findTileAgain() -> NSPoint? {
+        guard let name = currentFolderName else { return nil }
+        if let last = lastTileLookup, ContinuousClock.now - last < .seconds(1) { return nil }
+        lastTileLookup = .now
+        guard let tile = DockIconLocator.shared.tile(forFolderNamed: name) else { return nil }
+        trackedTile = tile
+        return DockIconLocator.shared.center(of: tile)
     }
 
     private func checkMouseDismiss() {
@@ -503,6 +517,7 @@ class FolderPopupController {
         trailingTileRead?.cancel(); trailingTileRead = nil
         trackedTile = nil
         lastTileRead = nil
+        lastTileLookup = nil
     }
 }
 
@@ -899,7 +914,12 @@ private struct PopupAppCell: View {
             // Read here, not in body, so a turn or a swipe redraws no cell.
             guard !pager.isPaging, !pager.isSwiping else { return }
             isHovered = hovering
-            if hovering { pager.endHover = { isHovered = false } }
+            // The binding, not the cell: a closure over the cell would hold the
+            // pager the cell holds, and the pair would outlive the popup.
+            if hovering {
+                let hover = $isHovered
+                pager.endHover = { hover.wrappedValue = false }
+            }
         }
         // Not a tap gesture: the same press decides whether it was a click or
         // a swipe. A press that never travels launches the app; one that

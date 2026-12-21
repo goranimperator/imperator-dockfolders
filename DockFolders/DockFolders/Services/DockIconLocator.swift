@@ -42,6 +42,8 @@ final class DockIconLocator {
     /// displays change, and read again on a miss near a screen edge (see
     /// `isOverDock(_:)`).
     private var dockFrame: NSRect?
+    /// Why the last `frame(of:)` gave nil, or `.success`.
+    private var lastFrameError: AXError = .success
     private var dockFrameReadAt: ContinuousClock.Instant?
 
     private var screenObservation: NotificationCenter.ObservationToken?
@@ -110,10 +112,14 @@ final class DockIconLocator {
         // reliably, so this reads the frames of the tiles the walk found.
         if !dockIsCurrent || tilesWalkedAt == nil { walkTiles() }
         for tile in tiles where names.contains(tile.name) {
-            // No answer: the Dock is busy or the tile has gone. The launcher's
-            // own notification still opens the popup, and a tile that has gone
-            // made the next lookup walk again.
-            guard let itemFrame = frame(of: tile.element) else { return nil }
+            // A tile that has gone is passed over, and made the next lookup walk
+            // again. A Dock that did not answer in time stops the lookup, so a
+            // busy Dock costs one 0.25s timeout, not one per folder; the
+            // launcher's own notification opens the popup anyway.
+            guard let itemFrame = frame(of: tile.element) else {
+                if lastFrameError == .invalidUIElement { continue }
+                return nil
+            }
             if itemFrame.insetBy(dx: -2, dy: -2).contains(point) {
                 return (tile.name, NSPoint(x: itemFrame.midX, y: itemFrame.midY))
             }
@@ -165,6 +171,16 @@ final class DockIconLocator {
         return timedList
     }
 
+    /// `forgetDock()` for an element of the kept Dock only. A tile of a Dock that
+    /// has since restarted is gone too, but what is kept is already the new
+    /// Dock's, and forgetting it would walk the Dock again on every question.
+    private func forgetDock(ifItOwns element: AXUIElement) {
+        var pid: pid_t = 0
+        guard let dock, AXUIElementGetPid(element, &pid) == .success,
+              pid == dock.app.processIdentifier else { return }
+        forgetDock()
+    }
+
     private func forgetDock() {
         dock = nil
         tiles = []
@@ -174,12 +190,15 @@ final class DockIconLocator {
     }
 
     /// Reads every tile's file and keeps the folder launchers. Keeps nothing
-    /// if the Dock stops answering part way, so the next lookup walks again.
+    /// if the Dock stops answering part way. A tile the Dock could not answer
+    /// for is skipped, and the walk is not stamped, so the next lookup walks
+    /// again: a Dock just restarted fills its list in while it is read.
     private func walkTiles() {
         tiles = []
         tilesWalkedAt = nil
         guard let list = dockList(), let items = children(of: list) else { return }
         var found: [(element: AXUIElement, name: String)] = []
+        var complete = true
         for item in items {
             let item = Self.timed(item)
             var value: CFTypeRef?
@@ -192,25 +211,30 @@ final class DockIconLocator {
                 }
             case .cannotComplete:
                 return
+            case .failure, .invalidUIElement:
+                // The Dock could not answer for this tile: it is filling its list in.
+                complete = false
             default:
-                // Separators and the Trash stand for no file.
+                // Separators and the Trash stand for no file: `.noValue`, measured on
+                // macOS 27.3 (2026-12-21).
                 continue
             }
         }
         tiles = found
-        tilesWalkedAt = .now
+        tilesWalkedAt = complete ? .now : nil
     }
 
     /// An element's frame in AppKit bottom-left coordinates, position and size
     /// asked in one question. Nil when the Dock does not answer in time or the
-    /// element has gone; one that has gone drops everything kept, so the next
-    /// lookup finds the Dock and its tiles again.
+    /// element has gone; one of the kept Dock's that has gone drops everything
+    /// kept, so the next lookup finds the Dock and its tiles again.
     private func frame(of element: AXUIElement) -> NSRect? {
         var values: CFArray?
         let error = AXUIElementCopyMultipleAttributeValues(
             element, [kAXPositionAttribute, kAXSizeAttribute] as CFArray, .stopOnError, &values
         )
-        if error == .invalidUIElement { forgetDock() }
+        lastFrameError = error
+        if error == .invalidUIElement { forgetDock(ifItOwns: element) }
         guard error == .success, let pair = values as? [AnyObject], pair.count == 2,
               CFGetTypeID(pair[0]) == AXValueGetTypeID(), CFGetTypeID(pair[1]) == AXValueGetTypeID()
         else { return nil }
@@ -229,7 +253,7 @@ final class DockIconLocator {
     private func children(of element: AXUIElement) -> [AXUIElement]? {
         var value: CFTypeRef?
         let error = AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &value)
-        if error == .invalidUIElement { forgetDock() }
+        if error == .invalidUIElement { forgetDock(ifItOwns: element) }
         guard error == .success, let children = value as? [AXUIElement] else { return nil }
         return children
     }

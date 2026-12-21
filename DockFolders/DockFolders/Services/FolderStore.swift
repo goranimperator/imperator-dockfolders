@@ -25,7 +25,8 @@ nonisolated enum DockFoldersPath {
               let config = try? JSONDecoder().decode(GridConfig.self, from: data) else {
             return .default
         }
-        return config
+        // A hand-edited 0 would trap every grid and icon drawing at launch.
+        return GridConfig(columns: max(config.columns, 1), itemsPerPage: max(config.itemsPerPage, 1))
     }
 }
 
@@ -215,8 +216,14 @@ final class FolderStore {
     }
 
     func saveLabel(for folder: DockFolder, appFilename: String, label: String?) {
-        let file = folder.url.appending(path: ".labels", directoryHint: .checkFileSystem)
-        var labels = DockFoldersPath.loadLabels(in: folder.url)
+        writeLabel(in: folder.url, appFilename: appFilename, label: label)
+        reload()
+    }
+
+    /// Sets or clears one app's typed name in the folder's `.labels`.
+    private func writeLabel(in folderURL: URL, appFilename: String, label: String?) {
+        let file = folderURL.appending(path: ".labels", directoryHint: .checkFileSystem)
+        var labels = DockFoldersPath.loadLabels(in: folderURL)
         if let label = label, !label.isEmpty {
             labels[appFilename] = label
         } else {
@@ -228,7 +235,6 @@ final class FolderStore {
             try? data.write(to: file)
         }
         labelsRevision += 1
-        reload()
     }
 
     func resetAllLabels(for folder: DockFolder) {
@@ -316,31 +322,35 @@ final class FolderStore {
     func createFolder(name: String) throws {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        try FolderNameError.check(trimmed)
         let url = Self.baseURL.appending(path: trimmed, directoryHint: .checkFileSystem)
         try fm.createDirectory(at: url, withIntermediateDirectories: false)
         reload()
     }
 
+    /// The folder goes first: when that fails, the default and the Dock tile stay.
     func deleteFolder(_ folder: DockFolder) throws {
+        let wasInDock = DockController.shared.isFolderInDock(folder.url)
+        try fm.removeItem(at: folder.url)
         if UserDefaults.standard.string(forKey: DefaultFolder.key) == folder.name {
             UserDefaults.standard.removeObject(forKey: DefaultFolder.key)
         }
-        if folder.isInDock {
-            DockController.shared.removeFromDock(folder.url)
+        if wasInDock {
+            reload(after: DockController.shared.removeFromDock(folder.url))
         }
-        try fm.removeItem(at: folder.url)
         reload()
     }
 
     func renameFolder(_ folder: DockFolder, to newName: String) throws {
         let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed != folder.name else { return }
+        try FolderNameError.check(trimmed)
 
-        let wasInDock = folder.isInDock
-        if wasInDock {
-            DockController.shared.removeFromDock(folder.url)
-        }
+        // Read now, not from the snapshot: a sidebar field can commit through a
+        // folder value from before the last reload.
+        let wasInDock = DockController.shared.isFolderInDock(folder.url)
 
+        // The move goes first: when it fails, the folder keeps its Dock tile.
         let newURL = Self.baseURL.appending(path: trimmed, directoryHint: .checkFileSystem)
         try fm.moveItem(at: folder.url, to: newURL)
         // The sidebar order is kept by name: the new name takes the old one's place,
@@ -353,7 +363,7 @@ final class FolderStore {
         }
 
         if wasInDock {
-            reload(after: DockController.shared.addToDock(newURL))
+            reload(after: DockController.shared.moveInDock(from: folder.url, to: newURL))
         }
 
         reload()
@@ -377,6 +387,12 @@ final class FolderStore {
     /// `refreshDock: false` as for `reorderApps(in:to:refreshDock:)`.
     func removeApp(from folder: DockFolder, app: AppEntry, refreshDock: Bool = true) throws {
         try? fm.removeItem(at: app.localURL)
+        // Its typed name goes with it, or the app added back later would get it again.
+        // Asked of the link itself: `fileExists` follows it, and a link to a missing app reads as gone.
+        if (try? fm.attributesOfItem(atPath: app.localURL.fileSystemPath)) == nil,
+           DockFoldersPath.loadLabels(in: folder.url)[app.localURL.lastPathComponent] != nil {
+            writeLabel(in: folder.url, appFilename: app.localURL.lastPathComponent, label: nil)
+        }
 
         if refreshDock && folder.isInDock {
             DockController.shared.refreshIcon(forFolderAt: folder.url)
@@ -395,6 +411,20 @@ final class FolderStore {
             reload(after: DockController.shared.addToDock(folder.url))
         }
         reload()
+    }
+}
+
+/// A name that would not stay a visible folder of its own: a leading dot hides it
+/// from the list, and a slash puts it inside another folder or outside the app's.
+enum FolderNameError: LocalizedError {
+    case invalid
+
+    static func check(_ name: String) throws {
+        if name.hasPrefix(".") || name.contains("/") { throw FolderNameError.invalid }
+    }
+
+    var errorDescription: String? {
+        "A folder name cannot start with a dot or contain a slash."
     }
 }
 

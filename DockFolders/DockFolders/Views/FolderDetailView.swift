@@ -7,6 +7,8 @@ struct FolderDetailView: View {
     @Environment(FolderStore.self) private var store
     @State private var isEditing = false
     @State private var editedName: String = ""
+    /// Why the last rename failed, shown in an alert.
+    @State private var renameError: String?
     @State private var showAppPicker = false
     @State private var clickOutsideMonitor: Any?
     @FocusState private var isNameFieldFocused: Bool
@@ -67,7 +69,10 @@ struct FolderDetailView: View {
         .onChange(of: folder.apps.isEmpty) { _, empty in
             if empty { isArranging = false }
         }
-        .onDisappear { settleDockIcon() }
+        .onDisappear {
+            settleDockIcon()
+            removeClickOutsideMonitor()
+        }
         .onChange(of: isNameFieldFocused) { _, focused in
             if !focused && isEditing { commitRename() }
         }
@@ -80,6 +85,14 @@ struct FolderDetailView: View {
         }
         .sheet(isPresented: $showAppPicker) {
             AppPickerView(folder: folder)
+        }
+        .alert("Could not rename the folder", isPresented: Binding(
+            get: { renameError != nil },
+            set: { if !$0 { renameError = nil } }
+        )) {
+            Button("OK") { renameError = nil }
+        } message: {
+            Text(renameError ?? "")
         }
     }
 
@@ -195,11 +208,15 @@ struct FolderDetailView: View {
 
     private func commitRename() {
         let trimmed = editedName.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmed.isEmpty && trimmed != folder.name {
-            try? store.renameFolder(folder, to: trimmed)
-            selectedFolder = store.folders.first { $0.name == trimmed }
-        }
         isEditing = false
+        guard !trimmed.isEmpty, trimmed != folder.name else { return }
+        do {
+            try store.renameFolder(folder, to: trimmed)
+            selectedFolder = store.folders.first { $0.name == trimmed }
+        } catch {
+            // The selection stays on the folder, under its old name.
+            renameError = error.localizedDescription
+        }
     }
 
     private func settleDockIcon() {
@@ -212,10 +229,6 @@ struct FolderDetailView: View {
 struct GridSettingsBar: View {
     let folder: DockFolder
     @Environment(FolderStore.self) private var store
-
-    private let columnOptions = [2, 3, 4, 5]
-    // 20 fills a four-column grid five rows deep.
-    private let pageOptions = [4, 6, 8, 9, 12, 16, 20]
 
     /// The whole bar has to fit the pane at its narrowest, so it tries the roomy spacing first and
     /// falls back to a tighter one instead of clipping. The pickers sit left with one gap between
@@ -236,14 +249,12 @@ struct GridSettingsBar: View {
             labelledPicker(
                 "Per row",
                 help: "How many apps the grid and the Dock popup show per row",
-                options: columnOptions,
+                options: GridConfig.columnOptions,
                 width: pickerWidth,
                 selection: Binding(
                     get: { folder.gridConfig.columns },
                     set: { newVal in
-                        var config = folder.gridConfig
-                        config.columns = newVal
-                        store.saveGridConfig(for: folder, config: config)
+                        store.saveGridConfig(for: folder, config: folder.gridConfig.with(columns: newVal))
                     }
                 )
             )
@@ -251,7 +262,8 @@ struct GridSettingsBar: View {
             labelledPicker(
                 "Per page",
                 help: "How many apps one page holds before the grid swipes sideways",
-                options: pageOptions,
+                // Only sizes that fill whole rows at this width.
+                options: folder.gridConfig.pageOptions(),
                 width: pickerWidth,
                 selection: Binding(
                     get: { folder.gridConfig.itemsPerPage },
@@ -297,11 +309,12 @@ struct GridSettingsBar: View {
                 // Without this the label wrapped to one character per line when
                 // the window sat at its minimum width.
                 .fixedSize()
-            Picker("", selection: selection) {
+            Picker(title, selection: selection) {
                 ForEach(options, id: \.self) { n in
                     Text("\(n)").tag(n)
                 }
             }
+            .labelsHidden()
             .frame(width: width)
             // The forced accent would make the number brand red.
             .tint(.primary)
@@ -501,6 +514,23 @@ final class ItemFrames {
     var label: [String: CGRect] = [:]
 }
 
+/// Puts a dropped app on the page on screen, where it was dropped. The reorder
+/// works on one flat list, so two drops land on a neighbouring page: one in an
+/// empty slot after a page's last app (4 per row and 9 per page leave three),
+/// which can read as before the next page's first app, and one from an earlier
+/// page before this page's first app, which the removal shifts back a page.
+/// The app takes the nearest slot of this page instead, as on an iPhone.
+nonisolated func keepOnPage<ID: Equatable, T: Identifiable>(_ id: ID?, in order: inout [T], page: Int,
+                                                         itemsPerPage: Int) where T.ID == ID {
+    let perPage = max(1, itemsPerPage)
+    let first = page * perPage
+    let last = min(first + perPage, order.count) - 1
+    guard let id, first <= last, let index = order.firstIndex(where: { $0.id == id }) else { return }
+    let target = min(max(index, first), last)
+    guard target != index else { return }
+    order.insert(order.remove(at: index), at: target)
+}
+
 nonisolated func pageCount(appCount: Int, itemsPerPage: Int) -> Int {
     max(1, Int(ceil(Double(max(appCount, 0)) / Double(max(1, itemsPerPage)))))
 }
@@ -528,7 +558,8 @@ final class ScrollWheelNSView: NSView {
         }
         guard window != nil else { return }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-            guard let self, let window = self.window, event.window === window else { return event }
+            guard let self, let window = self.window, event.window === window,
+                  !GridPressNSView.isBlocked(window) else { return event }
             if self.bounds.contains(self.convert(event.locationInWindow, from: nil)) {
                 self.onScrollEvent?(event)
             }
@@ -567,6 +598,11 @@ final class GridPressNSView: NSView {
 
     var onPointer: ((Phase, CGPoint, TimeInterval) -> Bool)?
     private var monitor: Any?
+
+    /// Whether a sheet or a modal window keeps clicks from the window's content.
+    static func isBlocked(_ window: NSWindow) -> Bool {
+        window.attachedSheet != nil || NSApp.modalWindow != nil
+    }
     /// Whether the press under way started on this view.
     private var tracking = false
 
@@ -585,6 +621,14 @@ final class GridPressNSView: NSView {
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]) { [weak self] event in
             guard let self, let window = self.window, event.window === window else { return event }
             let point = self.convert(event.locationInWindow, from: nil)
+            // A local monitor sees a click before the window turns it away, so a
+            // sheet or alert in front of the grid has to be checked here. A press
+            // under way ends, which cancels a hold that has not started arranging.
+            guard !Self.isBlocked(window) else {
+                if self.tracking { _ = self.onPointer?(.up, point, event.timestamp) }
+                self.tracking = false
+                return event
+            }
             switch event.type {
             case .leftMouseDown:
                 self.tracking = self.bounds.contains(point)
@@ -725,6 +769,8 @@ struct AppGridCarousel: View {
                     stopEdgeTurn()
                     var next = apps
                     difference.apply(to: &next)
+                    keepOnPage(difference.sources.first, in: &next, page: currentPage,
+                               itemsPerPage: metrics.itemsPerPage)
                     // Also for a drop back into its own slot: the icon glides there.
                     DropLanding.target = landingPoint(of: difference.sources.first, in: next, metrics: metrics,
                                                       origin: geo.frame(in: .global).origin)
@@ -806,6 +852,17 @@ struct AppGridCarousel: View {
         // would never show it missing.
         .task(id: apps.map(\.id)) { checkMissing() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            checkMissing()
+        }
+        // And when a drive comes or goes, or the Mac wakes, with the app in front:
+        // an app on an external drive goes missing and comes back with its id.
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didMountNotification)) { _ in
+            checkMissing()
+        }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didUnmountNotification)) { _ in
+            checkMissing()
+        }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in
             checkMissing()
         }
         .onChange(of: itemsPerPage) { _, _ in
@@ -1269,6 +1326,7 @@ struct DeleteBadge: View {
         }
         .buttonStyle(PressedButtonStyle())
         .help("Remove from folder")
+        .accessibilityLabel("Remove from folder")
     }
 }
 
@@ -1286,5 +1344,6 @@ struct RevertLabelButton: View {
         }
         .buttonStyle(PressedButtonStyle())
         .help("Use the app's own name")
+        .accessibilityLabel("Use the app's own name")
     }
 }

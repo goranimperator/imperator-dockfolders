@@ -19,7 +19,7 @@ what is inside, and opens a keyboard-dismissable popup anchored to the Dock icon
 </p>
 
 <p align="center">
-  <img src="docs/screenshot-main-window.jpg" width="720" alt="The main window: folders in the sidebar with the selected one on a grey fill, each with its Dock toggle and trash, and the Apps folder's apps in a paged grid">
+  <img src="docs/screenshot-main-window.png" width="720" alt="The main window: folders in the sidebar with the selected one on a grey fill, each with its Dock toggle and trash, and the Apps folder's apps in a paged grid">
 </p>
 
 <p align="center">

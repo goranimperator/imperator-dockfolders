@@ -59,20 +59,26 @@ nonisolated enum IconGenerator {
     }
 
     /// `generateIcon(for:)` for every folder, one after another, off the main actor.
-    @concurrent static func regenerateAllIcons() async {
+    /// True when a folder in the Dock had its launcher rebuilt, so the Dock has
+    /// to restart to show the new icon.
+    @concurrent static func regenerateAllIcons() async -> Bool {
         let fm = FileManager.default
         let baseURL = DockFoldersPath.baseURL
         guard let contents = try? fm.contentsOfDirectory(
             at: baseURL,
             includingPropertiesForKeys: [.isDirectoryKey],
             options: [.skipsHiddenFiles]
-        ) else { return }
+        ) else { return false }
 
+        var launcherRebuilt = false
         for url in contents {
             if (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
+                let launcher = LauncherGenerator.launcherURL(for: url).fileSystemPath
+                if fm.fileExists(atPath: launcher) { launcherRebuilt = true }
                 await generateIcon(for: url)
             }
         }
+        return launcherRebuilt
     }
 
     /// The drawing itself, into a bitmap rather than an `NSImage` drawing handler:

@@ -148,11 +148,21 @@ class DockController {
 
     /// Redraws every folder's icon in the queue, so it cannot race a change to
     /// one folder. It takes seconds with many folders, so a restart still due
-    /// from an earlier change runs before it rather than after.
+    /// from an earlier change runs before it rather than after. The Dock
+    /// restarts after it when a folder in the Dock got a new launcher icon:
+    /// the Dock keeps showing the old one until then.
     func regenerateAllIcons() {
         enqueue(restartFirst: true) {
             await IconGenerator.regenerateAllIcons()
-            return false
+        }
+    }
+
+    /// The launch upkeep (`LauncherGenerator.maintainLaunchers()`), in the queue
+    /// like every other launcher build, so it cannot race a change the user makes
+    /// right after launch. Restarts the Dock when a launcher was rebuilt.
+    func maintainLaunchers() {
+        enqueue {
+            await LauncherGenerator.maintainLaunchers()
         }
     }
 

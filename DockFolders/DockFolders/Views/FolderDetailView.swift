@@ -13,10 +13,6 @@ struct FolderDetailView: View {
     @State private var clickOutsideMonitor: Any?
     @FocusState private var isNameFieldFocused: Bool
     @State private var isArranging = false
-    /// The folder whose order or contents changed while arranging. Its Dock icon
-    /// is regenerated once, when arranging ends, rather than on every change:
-    /// refreshing restarts the whole Dock.
-    @State private var unsettledFolderURL: URL?
 
     private var labels: [String: String] {
         _ = store.labelsRevision
@@ -44,11 +40,9 @@ struct FolderDetailView: View {
                     isArranging: $isArranging,
                     onRemove: { app in
                         try? store.removeApp(from: folder, app: app, refreshDock: !isArranging)
-                        if isArranging { unsettledFolderURL = folder.url }
                     },
                     onReorder: { newOrder in
                         store.reorderApps(in: folder, to: newOrder, refreshDock: !isArranging)
-                        if isArranging { unsettledFolderURL = folder.url }
                     },
                     onSetLabel: { app, label in
                         store.saveLabel(for: folder, appFilename: app.localURL.lastPathComponent, label: label)
@@ -220,9 +214,7 @@ struct FolderDetailView: View {
     }
 
     private func settleDockIcon() {
-        guard let url = unsettledFolderURL else { return }
-        unsettledFolderURL = nil
-        store.refreshDockIcon(forFolderAt: url)
+        store.settleDockIcons()
     }
 }
 

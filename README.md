@@ -15,11 +15,11 @@ your folders on the **left** side among the real apps, gives each one a generate
 what is inside, and opens a keyboard-dismissable popup anchored to the Dock icon.
 
 <p align="center">
-  <img src="docs/screenshot-popup.jpg" width="358" alt="A DockFolders popup open above its Dock tile, showing a three by three grid of apps with page dots">
+  <img src="docs/screenshot-popup.png" width="336" alt="The Apps folder's popup above its Dock tile: a four by four grid of apps with page dots">
 </p>
 
 <p align="center">
-  <img src="docs/screenshot-main-window.jpg" width="720" alt="The main window: folders in the sidebar with the selected one in brand red, and the selected folder's apps in a paged grid">
+  <img src="docs/screenshot-main-window.jpg" width="720" alt="The main window: folders in the sidebar with the selected one on a grey fill, each with its Dock toggle and trash, and the Apps folder's apps in a paged grid">
 </p>
 
 ## Requirements
@@ -95,7 +95,7 @@ app reads a removable drive, so the first scan of one can bring up a prompt nami
 If you allow it, apps on the drive show up in the picker. If you deny it, the drive is simply not
 listed, and **Choose Apps** in the picker still adds an app from it, because a file you pick in
 the system file dialog is yours to open. You can also turn the drive scan off entirely in
-**Settings → External Drives**, and then the question never comes up.
+**Settings → External drives**, and then the question never comes up.
 
 ### Notifications: asked when there is an update
 
@@ -152,7 +152,7 @@ default.
 - **Settings → Folder panel → Background** sets what the popup is made of: **Glass** (clear Liquid Glass, tinted darker as you move the Liquid Glass slider in System Settings → Appearance toward tinted), **Frost** (frosted glass) or **Dark frost** (frosted glass over a dark fill, the default). The popup answers two private AppKit questions so the glass keeps its lens look while the app is in the background; if a macOS update stops AppKit asking, the glass looks frosted instead and nothing else breaks.
 - **Add Folder** in the sidebar, then **Add Apps** to pick from everything installed.
 - **External drives** are scanned too, on the drive itself and up to three folders down. Turn
-  the scan off, or switch off one drive at a time, in **Settings → External Drives**; each
+  the scan off, or switch off one drive at a time, in **Settings → External drives**; each
   drive keeps its own switch, even next to another drive with the same name. **Choose
   Apps** in the picker opens a file dialog and reaches an app anywhere, however deep and on any
   volume.

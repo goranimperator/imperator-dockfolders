@@ -91,17 +91,23 @@ final class RowFrames<ID: Hashable> {
     /// its way and the dragged row's own frame stays where it was (measured), so the
     /// places to land in are the ones from before.
     private var whenDragCame: [ID: CGRect] = [:]
+    /// How far a scrolling list has scrolled, kept current by `onScrollGeometryChange`.
+    /// Rows that do not scroll leave it at 0.
+    var scrollOffset: CGFloat = 0
+    private var scrollWhenDragCame: CGFloat = 0
 
     /// Call when a drag enters the list, before any row has moved.
     func dragEntered() {
         whenDragCame = byID
+        scrollWhenDragCame = scrollOffset
     }
 
     /// Where a dropped row lands in a list of rows of one height: the centre of the place
-    /// of the row that stood at its new index when the drag came in.
+    /// of the row that stood at its new index when the drag came in, moved by as far as
+    /// the list scrolled during the drag.
     func landing(of moved: ID?, in newOrder: [ID], oldOrder: [ID]) -> CGPoint? {
         guard let moved, let index = newOrder.firstIndex(of: moved), index < oldOrder.count,
               let frame = whenDragCame[oldOrder[index]] else { return nil }
-        return CGPoint(x: frame.midX, y: frame.midY)
+        return CGPoint(x: frame.midX, y: frame.midY - (scrollOffset - scrollWhenDragCame))
     }
 }

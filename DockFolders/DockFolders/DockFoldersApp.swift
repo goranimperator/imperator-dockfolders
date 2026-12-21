@@ -46,14 +46,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         setupWakeListener()
         DockIconLocator.shared.requestAccessIfNeeded()
         setupDockClickMonitor()
-        Task(priority: .utility) {
-            // Only bundles whose helper is stale get rewritten; a Dock
-            // restart re-harvests their tile icons (regeneration invalidates
-            // the Dock's icon cache, which otherwise shows a white tile).
-            if await LauncherGenerator.maintainLaunchers() {
-                await DockController.shared.refreshDock()
-            }
-        }
+        // Only bundles whose helper is stale get rewritten; a Dock restart
+        // re-harvests their tile icons (regeneration invalidates the Dock's icon
+        // cache, which otherwise shows a white tile).
+        DockController.shared.maintainLaunchers()
         let showWindow = UserDefaults.standard.object(forKey: "showMainWindow") as? Bool ?? true
         if showWindow && !CommandLine.arguments.contains("--background") {
             showMainWindow()
@@ -72,6 +68,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// halfway through a rename and the Dock kept a dead tile. Ten seconds at
     /// most, so a Dock that never answers cannot hold the quit for good.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // A folder arranged since its Dock icon was last drawn is drawn now: its
+        // view settles it when arranging ends, and a quit ends nothing.
+        store.settleDockIcons()
         guard !DockController.shared.isIdle else { return .terminateNow }
         Task {
             let deadline = ContinuousClock.now + .seconds(10)
@@ -126,13 +125,15 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // applied to a frame restored from an earlier, smaller session too.
         let minimum = ContentView.minimumSize
         window.contentMinSize = minimum
+        // Where it was left, or centred the first time: a saved frame is read
+        // before the autosave name is set, which would otherwise save the default.
+        if mainWindow == nil, !window.setFrameUsingName("MainWindow") { window.center() }
         window.setFrameAutosaveName("MainWindow")
         let current = window.contentLayoutRect.size
         if current.width < minimum.width || current.height < minimum.height {
             window.setContentSize(NSSize(width: max(current.width, minimum.width),
                                          height: max(current.height, minimum.height)))
         }
-        if mainWindow == nil { window.center() }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
         mainWindow = window
@@ -187,6 +188,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     let location = event.location
                     let time = event.timestamp
                     let taken = MainActor.assumeIsolated { () -> Bool in
+                        FolderPopupController.shared.pressEnded()
                         if let tile = delegate.commandClickedTile {
                             delegate.commandClickedTile = nil
                             delegate.openFolderPopup(named: tile.name, knownIconCenter: tile.center)

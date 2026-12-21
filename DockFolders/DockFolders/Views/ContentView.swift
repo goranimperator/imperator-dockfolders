@@ -122,15 +122,13 @@ struct ContentView: View {
         .padding(.vertical, 10)
     }
 
-    /// The three folder-wide actions, folded away under Add Folder so the
-    /// sidebar opens on the folders themselves. Button-based disclosure per
-    /// BrandBook 7.4, not DisclosureGroup. Remembers whether it was open.
-    ///
-    /// Two departures from 7.4, both on Goran's call: the chevron sits at the
-    /// trailing edge, in line with the row controls, so the title starts at the
-    /// same x as the row labels instead of after the chevron. And the title
-    /// sits a little closer to its rows than to the divider above, so it reads
-    /// as their heading.
+    /// The folder-wide options, folded away under Add Folder so the sidebar opens
+    /// on the folders themselves. Button-based disclosure per BrandBook 7.4, not
+    /// DisclosureGroup, with its header an action row like Add Folder, as
+    /// MenuBarFolders' sidebar Settings (6.4): the chevron at the trailing edge,
+    /// no hover, no animation. Remembers whether it was open. The title sits a
+    /// little closer to its rows than to the divider above, so it reads as their
+    /// heading (Goran's call).
     private var optionsSection: some View {
         VStack(spacing: 0) {
             Button(action: toggleOptions) {
@@ -208,7 +206,8 @@ struct ContentView: View {
         }
     }
 
-    /// No animation: it snaps open and shut, as accordions do in every Imperator app.
+    /// No animation: it snaps open and shut, as the sidebar accordion in
+    /// MenuBarFolders does (6.4).
     private func toggleOptions() {
         var transaction = Transaction()
         transaction.disablesAnimations = true

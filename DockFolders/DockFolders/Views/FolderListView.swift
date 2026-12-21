@@ -65,6 +65,10 @@ struct FolderListView: View {
                 }
             }
         }
+        // A scroll during a drag moves every place a row can land in (`RowFrames`).
+        .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, y in
+            rowFrames.scrollOffset = y
+        }
         .frame(minWidth: 200)
         .onChange(of: isRenameFieldFocused) { _, focused in
             if !focused, let id = editingFolderID {

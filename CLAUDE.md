@@ -87,8 +87,9 @@ bundle the helper prints `x\ny` on stdout: the old script contract; keep that br
 Launcher bundle lifecycle rules (each guards against a real, observed white-Dock-tile bug):
 - Bundles are built in a **unique staging dir** and atomically swapped into place: the Dock
   re-harvests tile icons when a bundle changes on disk, and a harvest that catches a half-written
-  bundle is cached as "no icon" (white generic tile). Unique staging names also make concurrent
-  builds (the launch-time `LauncherGenerator.maintainLaunchers()` vs the Dock work queue) independent.
+  bundle is cached as "no icon" (white generic tile). Unique staging names keep two builds
+  of one folder independent; the launch-time upkeep (`DockController.maintainLaunchers()`) runs in the
+  Dock work queue since 2026-12-21, so it no longer races a change made right after launch.
 - The staged bundle is **validated** (launch + Info.plist + AppIcon.icns) before the swap: it
   already carries the current helper, so a partial build reaching the live path would be skipped as
   "current" forever.
@@ -146,7 +147,7 @@ Both feed `PageSwipeAccumulator` (in `FolderDetailView.swift`, ported from MenuB
 
 ### Icon generation
 
-`IconGenerator.generateIcon(for:)` renders a 1024×1024 sRGB folder icon: the whole canvas filled dark (30/255 grey; macOS applies its own squircle mask to an app icon) and the grid of app icons inside. There is no light variant: the app is always dark (BrandBook 14.1), so the drawing runs under `darkAqua` (`performAsCurrentDrawingAppearance`), as the popup's icons do. It runs off the main thread, and Apple documents no drawing appearance there. Whether an app icon's dark variant drew without it was not measured (2026-12-21). Writes the same icon both to the folder directory and the launcher .app bundle. `regenerateAllIcons()` reruns for every folder.
+`IconGenerator.generateIcon(for:)` renders a 1024×1024 sRGB folder icon: the whole canvas filled dark (30/255 grey; macOS applies its own squircle mask to an app icon) and the grid of app icons inside. There is no light variant: the app is always dark (BrandBook 14.1), so the drawing runs under `darkAqua` (`performAsCurrentDrawingAppearance`), as the popup's icons do. It runs off the main thread, and Apple documents no drawing appearance there. Whether an app icon's dark variant drew without it was not measured (2026-12-21). Writes the same icon both to the folder directory and the launcher .app bundle. `regenerateAllIcons()` reruns for every folder and restarts the Dock when a folder in the Dock got a new launcher icon, since the Dock shows the old one until then. A folder rearranged in the editor is drawn again when arranging ends, when the editor moves on, and before a quit (`FolderStore.settleDockIcons()`). The main window opens where it was left (`setFrameUsingName`), centred only the first time. Apps picked with Choose Apps while the picker still scans stay in its list.
 
 `FolderStore` asks `DockController.refreshIcon(forFolderAt:)` after a change to a folder in the Dock (`saveGridConfig`, `reorderApps`, `addApp`/`removeApp`); `renameFolder` moves the folder on disk first, then takes its tile out of the Dock and puts one back under the new name, in one job. Whether the folder is in the Dock is read from the Dock then, not from the `DockFolder` value passed in, which can be from before the last reload. The new tile goes where the old one was in the Dock, not at the end. `deleteFolder` also deletes first and clears the default folder and the tile only once that worked. A name that starts with a dot or holds a slash is refused (`FolderNameError`): the dot hides the folder from the list, the slash moves it into another folder or out of the app's. Removing an app also removes its typed name from `.labels`, or the app added back later got it again. Icons are cached per app with the date of its `Contents/Info.plist` (`AppEntry.iconStamp`), so an app that updates its icon is drawn again, in the main window and in the popup. External drives are switched on or off by volume UUID (`VolumeScanSettings.volumeChoicesKey`); the switch by name from before 2026-12-21 still counts for a drive with no choice of its own. The Dock work queue draws the icon off the main thread and restarts the Dock once, when the queue empties (see the Dock integration notes).
 
@@ -378,7 +379,9 @@ lookup or Accessibility call. Popup dismissal for outside clicks is fed
 mouse-downs by the same tap (NSEvent global monitors see neither own-app clicks nor synthetic
 events); clicks inside the panel are filtered by frame in `handleGlobalMouseDown`. The toggle
 guard in show() is a 0.35s window that is never consumed by the first echo: one physical click
-can echo twice (tap + Darwin notification).
+can echo twice (tap + Darwin notification). A popup closed by the mouse-down of a click on its own
+tile counts as closed from the release (`pressEnded()`), so a click held longer than 0.35s does not
+reopen it.
 
 NSEvent global monitors do NOT see CGEventPost-synthesized events: only a CGEvent tap does.
 Anything driving the app synthetically (tests) must go through the tap path.

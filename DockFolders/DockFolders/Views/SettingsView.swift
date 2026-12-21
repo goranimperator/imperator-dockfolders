@@ -75,7 +75,7 @@ struct SettingsView: View {
                 LoginItemRow()
             }
 
-            section("External Drives",
+            section("External drives",
                     footer: "Apps are found on the drive itself and up to three folders down. Anything deeper is added with Choose Apps in the app picker.") {
                 toggleRow("Scan external drives", $scanExternalDrives)
                 if scanExternalDrives {

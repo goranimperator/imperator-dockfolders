@@ -305,6 +305,8 @@ final class FolderStore {
 
         if refreshDock && folder.isInDock {
             DockController.shared.refreshIcon(forFolderAt: folder.url)
+        } else if !refreshDock {
+            unsettledFolders.insert(folder.url)
         }
 
         reload()
@@ -396,9 +398,23 @@ final class FolderStore {
 
         if refreshDock && folder.isInDock {
             DockController.shared.refreshIcon(forFolderAt: folder.url)
+        } else if !refreshDock {
+            unsettledFolders.insert(folder.url)
         }
 
         reload()
+    }
+
+    /// Folders changed while arranging whose Dock icon has not been drawn again.
+    /// Kept here, not in the editor, so a quit settles them too.
+    @ObservationIgnored private var unsettledFolders: Set<URL> = []
+
+    /// Draws the Dock icon of every folder changed while arranging: when arranging
+    /// ends, when the editor moves to another folder or goes, and before a quit.
+    func settleDockIcons() {
+        let urls = unsettledFolders
+        unsettledFolders = []
+        for url in urls { refreshDockIcon(forFolderAt: url) }
     }
 
     /// Returns at once. The reload here already shows the folder in or out of

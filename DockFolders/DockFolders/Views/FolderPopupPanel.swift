@@ -196,6 +196,8 @@ class FolderPopupController {
     private var currentFolderName: String?
     private var lastDismissedFolder: String?
     private var lastDismissTime: ContinuousClock.Instant?
+    /// The last dismiss came from a mouse-down whose button is still held.
+    private var dismissedByHeldPress = false
     private var lastShowTime: ContinuousClock.Instant?
     private var currentPanelWidth: CGFloat = 0
     /// The screen the popup opened on: the one holding the Dock icon that was
@@ -227,7 +229,17 @@ class FolderPopupController {
         guard let panel, panel.isVisible else { return }
         if !panel.frame.insetBy(dx: -1, dy: -1).contains(screenPoint) {
             dismiss()
+            dismissedByHeldPress = true
         }
+    }
+
+    /// The button came up. A popup the same press closed on its way down counts
+    /// as closed now, so the toggle window starts at the release: timed from the
+    /// press, a click held longer than the window reopened the popup it closed.
+    func pressEnded() {
+        guard dismissedByHeldPress else { return }
+        dismissedByHeldPress = false
+        lastDismissTime = .now
     }
 
     /// Warm the machinery the first popup would otherwise pay for: the panel,
@@ -506,6 +518,8 @@ class FolderPopupController {
         }
         panel = nil
         currentFolderName = nil
+        // Or the next popup would ignore the pointer leaving it, as after a swipe.
+        swipeKeepsOpen = false
         removeMonitors()
     }
 

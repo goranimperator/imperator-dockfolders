@@ -127,7 +127,21 @@ struct AppPickerView: View {
             // it ran. The scan is `@concurrent`, at this task's priority
             // (user-initiated); the icons are read back on the main actor.
             let urls = await AppDiscovery.installedApps()
-            allApps = urls.map { PickerApp(url: $0) }
+            let scanned = urls.map { PickerApp(url: $0) }
+            // Apps chosen with Choose Apps while the scan ran stay in the list. One
+            // the scan also found keeps the scan's row, and that row is selected.
+            let byIdentity = Dictionary(scanned.map { ($0.identity, $0) }, uniquingKeysWith: { first, _ in first })
+            var chosen: [PickerApp] = []
+            for app in allApps {
+                if let listed = byIdentity[app.identity] {
+                    if selectedURLs.remove(app.url) != nil { selectedURLs.insert(listed.url) }
+                } else {
+                    chosen.append(app)
+                }
+            }
+            allApps = (scanned + chosen).sorted {
+                $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+            }
             isScanning = false
         }
         .onChange(of: folder.apps) {
@@ -150,8 +164,10 @@ struct AppPickerView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else if isSelected {
-                Image(systemName: "checkmark.circle.fill")
-                    .foregroundStyle(AppColors.brand)
+                // A plain checkmark in the text colour, at the row's 13pt (7.5).
+                Image(systemName: "checkmark")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.primary)
             }
         }
         .padding(.horizontal, 12)

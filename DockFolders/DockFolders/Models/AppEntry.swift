@@ -14,7 +14,8 @@ struct AppEntry: Identifiable, Hashable {
     /// cached icon whose stamp differs is from before the update and is drawn
     /// again. A few file system questions per app, no file read.
     nonisolated static func iconStamp(of path: String) -> Date? {
-        let plist = URL(filePath: path).resolvingSymlinksInPath().appending(path: "Contents/Info.plist")
+        let plist = URL(filePath: path, directoryHint: .isDirectory).resolvingSymlinksInPath()
+            .appending(path: "Contents/Info.plist", directoryHint: .notDirectory)
         return try? plist.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
     }
 
@@ -112,7 +113,7 @@ extension AppEntry {
         // live, so its own shows once its drive is back.
         for key in keys where FileManager.default.fileExists(atPath: key.path) {
             // BrandBook 22.2, as in cachedIcon(forFile:).
-            let resolved = URL(filePath: key.path).resolvingSymlinksInPath().path(percentEncoded: false)
+            let resolved = URL(filePath: key.path, directoryHint: .checkFileSystem).resolvingSymlinksInPath().fileSystemPath
             drawn[key] = drawPopupIcon(NSWorkspace.shared.icon(forFile: resolved),
                                        points: key.points, scale: key.scale)
         }

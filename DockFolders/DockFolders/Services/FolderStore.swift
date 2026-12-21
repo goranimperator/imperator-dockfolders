@@ -440,7 +440,7 @@ enum FolderNameError: LocalizedError {
     }
 
     var errorDescription: String? {
-        "A folder name cannot start with a dot or contain a slash."
+        "A DockFolder name cannot start with a dot or contain a slash."
     }
 }
 

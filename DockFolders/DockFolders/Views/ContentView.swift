@@ -36,7 +36,7 @@ struct ContentView: View {
 
                     HStack {
                         Button(action: { showNewFolderSheet = true }) {
-                            SidebarActionLabel(systemImage: "folder.badge.plus", title: "Add Folder")
+                            SidebarActionLabel(systemImage: "folder.badge.plus", title: "Add DockFolder")
                         }
                         .buttonStyle(PressedButtonStyle())
                         Spacer()
@@ -60,8 +60,8 @@ struct ContentView: View {
                     Image(systemName: "folder")
                         .font(.system(size: 48))
                         .foregroundStyle(.tertiary)
-                    // The size of the sidebar's Add Folder (13pt).
-                    Text("Choose a Folder")
+                    // The size of the sidebar's Add DockFolder (13pt).
+                    Text("Choose a DockFolder")
                         .font(.system(size: 13))
                         .foregroundStyle(.secondary)
                 }
@@ -84,7 +84,7 @@ struct ContentView: View {
                 store.resetAllLabelsAcrossFolders()
             }
         } message: {
-            Text("All custom labels will be removed and every app will revert to its original name in every folder. This action cannot be undone.")
+            Text("All custom labels will be removed and every app will revert to its original name in every DockFolder. This action cannot be undone.")
         }
         .onChange(of: store.folders) { _, newFolders in
             if let sel = selectedFolder {
@@ -122,9 +122,9 @@ struct ContentView: View {
         .padding(.vertical, 10)
     }
 
-    /// The folder-wide options, folded away under Add Folder so the sidebar opens
+    /// The folder-wide options, folded away under Add DockFolder so the sidebar opens
     /// on the folders themselves. Button-based disclosure per BrandBook 7.4, not
-    /// DisclosureGroup, with its header an action row like Add Folder, as
+    /// DisclosureGroup, with its header an action row like Add DockFolder, as
     /// MenuBarFolders' sidebar Settings (6.4): the chevron at the trailing edge,
     /// no hover, no animation. Remembers whether it was open. The title sits a
     /// little closer to its rows than to the divider above, so it reads as their
@@ -166,8 +166,8 @@ struct ContentView: View {
                     }
 
                     optionRow(
-                        "Refresh all folders",
-                        detail: "Rereads every folder and redraws the icons. For when an app's icon has changed."
+                        "Refresh all DockFolders",
+                        detail: "Rereads every DockFolder and redraws the icons. For when an app's icon has changed."
                     ) {
                         PillIconButton(
                             image: Image(systemName: "arrow.triangle.2.circlepath"),
@@ -180,13 +180,13 @@ struct ContentView: View {
                             }
                             store.refreshAll()
                         }
-                        .help("Refresh all folders")
+                        .help("Refresh all DockFolders")
                     }
 
                     if store.hasAnyCustomLabels() {
                         optionRow(
                             "Reset app names",
-                            detail: "Removes the names you typed in every folder. Each app gets its own name back."
+                            detail: "Removes the names you typed in every DockFolder. Each app gets its own name back."
                         ) {
                             PillIconButton(
                                 image: Image(nsImage: ResetIcon.image),
@@ -253,10 +253,10 @@ struct NewFolderSheet: View {
 
     var body: some View {
         VStack(spacing: 16) {
-            Text("New Folder")
+            Text("New DockFolder")
                 .font(.headline)
 
-            TextField("Folder name", text: $name)
+            TextField("DockFolder name", text: $name)
                 .textFieldStyle(.bordered)
                 .textInputBorderShape(.roundedRectangle)
                 .frame(width: 260)
@@ -288,12 +288,12 @@ struct NewFolderSheet: View {
             selectedFolder?.wrappedValue = store.folders.first { $0.name == trimmed }
             isPresented = false
         } catch {
-            errorMessage = "Could not create folder: \(error.localizedDescription)"
+            errorMessage = "Could not create the DockFolder: \(error.localizedDescription)"
         }
     }
 }
 
-/// The icon and title of one of the sidebar's action rows: Add Folder, Options. Every
+/// The icon and title of one of the sidebar's action rows: Add DockFolder, Options. Every
 /// icon is fitted into the same square and the gap after it is one constant, so the
 /// titles share a left edge (as in Imperator MenuBarFolders).
 struct SidebarActionLabel: View {

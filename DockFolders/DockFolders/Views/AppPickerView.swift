@@ -191,7 +191,7 @@ struct AppPickerView: View {
         panel.allowsMultipleSelection = true
         panel.allowedContentTypes = [.applicationBundle]
         panel.prompt = "Choose"
-        panel.message = "Choose apps to add to this folder."
+        panel.message = "Choose apps to add to this DockFolder."
         guard panel.runModal() == .OK else { return }
 
         // Chosen apps join the list selected rather than being added straight

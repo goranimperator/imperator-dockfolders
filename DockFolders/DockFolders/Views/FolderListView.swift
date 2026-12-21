@@ -75,7 +75,7 @@ struct FolderListView: View {
                 commitRename(id)
             }
         }
-        .alert("Delete folder?", isPresented: Binding(
+        .alert("Delete DockFolder?", isPresented: Binding(
             get: { folderToDelete != nil },
             set: { if !$0 { folderToDelete = nil } }
         )) {
@@ -89,13 +89,13 @@ struct FolderListView: View {
                             selectedFolder = nil
                         }
                     } catch {
-                        failure = ("Could not delete the folder", error.localizedDescription)
+                        failure = ("Could not delete the DockFolder", error.localizedDescription)
                     }
                 }
             }
         } message: {
             if let folder = folderToDelete {
-                Text("The folder \"\(folder.name)\" and all shortcuts in it will be deleted. The original apps are not affected.")
+                Text("The DockFolder \"\(folder.name)\" and all shortcuts in it will be deleted. The original apps are not affected.")
             }
         }
         .alert(failure?.title ?? "", isPresented: Binding(
@@ -121,7 +121,7 @@ struct FolderListView: View {
             glyph("folder")
 
             if editingFolderID == folder.id {
-                TextField("Folder name", text: $editedName)
+                TextField("DockFolder name", text: $editedName)
                 .onSubmit { commitRename(folder.id) }
                 .textFieldStyle(.bordered)
                 .textInputBorderShape(.roundedRectangle)
@@ -197,7 +197,7 @@ struct FolderListView: View {
                 store.toggleDock(for: folder)
             }
             Divider()
-            Button("Delete Folder", role: .destructive) {
+            Button("Delete DockFolder", role: .destructive) {
                 folderToDelete = folder
             }
         }
@@ -237,7 +237,7 @@ struct FolderListView: View {
                 selectedFolder = store.folders.first { $0.name == trimmed }
             }
         } catch {
-            failure = ("Could not rename the folder", error.localizedDescription)
+            failure = ("Could not rename the DockFolder", error.localizedDescription)
         }
     }
 }

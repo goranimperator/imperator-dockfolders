@@ -55,10 +55,10 @@ struct SettingsView: View {
                 // A menu Picker: measured safe over stored state, it writes nothing when
                 // the window opens (7.20). A radio group would.
                 HStack(spacing: 8) {
-                    Text("Default folder").font(.system(size: 13))
+                    Text("Default DockFolder").font(.system(size: 13))
                     Spacer()
-                    Picker("Default folder", selection: $defaultFolder) {
-                        Text("None").tag("")
+                    Picker("Default DockFolder", selection: $defaultFolder) {
+                        Text("Choose a DockFolder").tag("")
                         ForEach(store.folders) { folder in
                             Text(folder.name).tag(folder.name)
                         }

@@ -80,7 +80,7 @@ struct FolderDetailView: View {
         .sheet(isPresented: $showAppPicker) {
             AppPickerView(folder: folder)
         }
-        .alert("Could not rename the folder", isPresented: Binding(
+        .alert("Could not rename the DockFolder", isPresented: Binding(
             get: { renameError != nil },
             set: { if !$0 { renameError = nil } }
         )) {
@@ -116,7 +116,7 @@ struct FolderDetailView: View {
     private var header: some View {
         HStack {
             if isEditing {
-                TextField("Folder name", text: $editedName)
+                TextField("DockFolder name", text: $editedName)
                     .onSubmit(commitRename)
                     .textFieldStyle(.bordered)
                     .textInputBorderShape(.roundedRectangle)
@@ -1317,8 +1317,8 @@ struct DeleteBadge: View {
                 .foregroundStyle(Color.black.opacity(0.8), Color(white: 0.78))
         }
         .buttonStyle(PressedButtonStyle())
-        .help("Remove from folder")
-        .accessibilityLabel("Remove from folder")
+        .help("Remove from DockFolder")
+        .accessibilityLabel("Remove from DockFolder")
     }
 }
 

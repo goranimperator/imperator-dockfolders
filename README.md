@@ -22,6 +22,10 @@ what is inside, and opens a keyboard-dismissable popup anchored to the Dock icon
   <img src="docs/screenshot-main-window.jpg" width="720" alt="The main window: folders in the sidebar with the selected one on a grey fill, each with its Dock toggle and trash, and the Apps folder's apps in a paged grid">
 </p>
 
+<p align="center">
+  <img src="docs/screenshot-settings.png" width="420" alt="The Settings window: Folder panel with Background and Icon sizes, General with Default DockFolder, Show main window on launch and Open at Login, External drives, and Updates">
+</p>
+
 ## Requirements
 
 Requires macOS 27.3 or later, on Apple silicon. Built and tested on macOS 27.3.
@@ -145,19 +149,20 @@ default.
 ## Use
 
 - **Open at Login** is in **Settings** and drives an `SMAppService` registration.
-- **Settings → General → Default folder** picks the folder the main window opens on; **None**
-  opens it on no folder. A renamed folder stays the default, and a deleted one clears it.
+- **Settings → General → Default DockFolder** picks the folder the main window opens on;
+  **Choose a DockFolder** opens it on no folder. A renamed folder stays the default, and a deleted
+  one clears it.
 - **Settings → General → Show main window on launch** (on by default) opens the main window when the app starts. With it off the app starts in the background and only the Dock folders show.
 - **Settings → Folder panel → Icon sizes** sets the size of the icons in the popup: XS (40pt), S (52pt, the default), M (64pt, the size the popup had before this setting), L (76pt) or XL (88pt). Names scale with them, and the popup grows or shrinks to fit. It applies the next time the popup opens.
 - **Settings → Folder panel → Background** sets what the popup is made of: **Glass** (clear Liquid Glass, tinted darker as you move the Liquid Glass slider in System Settings → Appearance toward tinted), **Frost** (frosted glass) or **Dark frost** (frosted glass over a dark fill, the default). The popup answers two private AppKit questions so the glass keeps its lens look while the app is in the background; if a macOS update stops AppKit asking, the glass looks frosted instead and nothing else breaks.
-- **Add Folder** in the sidebar, then **Add Apps** to pick from everything installed.
+- **Add DockFolder** in the sidebar, then **Add Apps** to pick from everything installed.
 - **External drives** are scanned too, on the drive itself and up to three folders down. Turn
   the scan off, or switch off one drive at a time, in **Settings → External drives**; each
   drive keeps its own switch, even next to another drive with the same name. **Choose
   Apps** in the picker opens a file dialog and reaches an app anywhere, however deep and on any
   volume.
 - **Double-click** a folder name or an app label to rename it. Return or a click elsewhere saves
-  the new name, and Escape keeps the old one. A folder name cannot start with a dot or hold a
+  the new name, and Escape keeps the old one. A DockFolder name cannot start with a dot or hold a
   slash. Custom labels are yours and stay put; the underlying app is untouched.
 - **Arrange** apps the way you would on an iPhone: hold an app (or click **Arrange**) and the
   icons start to wiggle. Drag one and the others move out of its way; hold it at a side edge to
@@ -171,9 +176,9 @@ default.
   4, 8, 12, 16 or 20 at 4; 5, 10, 15, 20 or 25 at 5. Changing the columns moves the page size to
   the nearest one on offer. More apps than fit means pages.
 - **Renaming** a folder that is in the Dock keeps its tile where it was in the Dock.
-- **Options**, under Add Folder in the sidebar, holds a switch and two buttons that apply to
+- **Options**, under Add DockFolder in the sidebar, holds a switch and two buttons that apply to
   every folder (Reset app names shows while you have typed names). **Cut app names** keeps long names to one line in the Dock popup; names you typed
-  yourself always show in full. **Refresh all folders** rereads every folder and redraws the
+  yourself always show in full. **Refresh all DockFolders** rereads every DockFolder and redraws the
   icons, for when an app's icon has changed. **Reset app names** removes every name you typed,
   after asking.
 - **Page** through a folder by swiping sideways on a trackpad, scrolling a mouse wheel, or
@@ -276,8 +281,7 @@ State on disk:
     Safari.app       symlink -> /Applications/Safari.app
   .folderorder       ["Dev", "Games"], the sidebar order
   .launchers/
-    FolderName.app/  generated launcher bundle
-    mousepos         helper mirror for launchers made by older versions
+    FolderName.app/  generated launcher bundle, for a folder in the Dock
 ```
 
 ## Release

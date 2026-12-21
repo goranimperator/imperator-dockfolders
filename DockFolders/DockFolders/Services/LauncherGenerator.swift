@@ -168,11 +168,17 @@ nonisolated class LauncherGenerator {
         try? FileManager.default.removeItem(at: launcherURL(for: folderURL))
     }
 
-    /// The upkeep at app launch, off the main actor: mirrors the helper into
-    /// `.launchers`, then rebuilds each launcher whose helper is stale. Returns
-    /// true if any launcher was rebuilt, so the caller restarts the Dock.
+    /// The upkeep at app launch, off the main actor: rebuilds each launcher
+    /// whose helper is stale. Returns true if any launcher was rebuilt, so the
+    /// caller restarts the Dock.
+    ///
+    /// Also deletes `.launchers/mousepos`, the copy of the helper that versions
+    /// before 2026-12-21 put there at every launch for launcher scripts older
+    /// than 1.0.1. Those scripts are rebuilt here on the first launch of any
+    /// later version (they are not signed code, so their hash never matches),
+    /// so nothing runs the copy any more.
     @concurrent static func maintainLaunchers() async -> Bool {
-        ensureMouseposHelper()
+        try? FileManager.default.removeItem(at: launchersURL.appending(path: "mousepos", directoryHint: .notDirectory))
         return updateAllLaunchersIfNeeded()
     }
 
@@ -256,35 +262,4 @@ nonisolated class LauncherGenerator {
         }
     }
 
-    /// Copy the prebuilt mouse-position helper out of the app bundle into the
-    /// launchers directory, where the generated launcher scripts can run it.
-    ///
-    /// The helper is compiled by the "Build mousepos Helper" build phase and
-    /// ships signed inside `Contents/MacOS`. It used to be compiled here at
-    /// runtime via `/usr/bin/swiftc`, but that is an xcode-select shim: on a Mac
-    /// without developer tools it pops the "Install Command Line Developer
-    /// Tools" system dialog at the user on first launch.
-    static func ensureMouseposHelper() {
-        let fm = FileManager.default
-        guard let bundled = bundledHelperURL else { return }
-
-        ensureLaunchersDirectory()
-        let helperURL = launchersURL.appending(path: "mousepos", directoryHint: .checkFileSystem)
-
-        // Overwrite on every launch rather than copying once: self-heals a stale
-        // or wrong-architecture helper left behind by an older version. Copy to a
-        // temp name and rename so a pre-1.0.1 launcher script never execs a
-        // half-copied binary.
-        let tmpURL = launchersURL.appending(path: ".mousepos-\(UUID().uuidString)", directoryHint: .checkFileSystem)
-        do {
-            try fm.copyItem(at: bundled, to: tmpURL)
-            _ = try? fm.replaceItemAt(helperURL, withItemAt: tmpURL)
-            if fm.fileExists(atPath: tmpURL.fileSystemPath), !fm.fileExists(atPath: helperURL.fileSystemPath) {
-                try fm.moveItem(at: tmpURL, to: helperURL)
-            }
-        } catch {
-            try? fm.removeItem(at: tmpURL)
-        }
-        try? fm.removeItem(at: tmpURL)
-    }
 }

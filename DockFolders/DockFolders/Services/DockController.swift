@@ -162,7 +162,26 @@ class DockController {
     /// right after launch. Restarts the Dock when a launcher was rebuilt.
     func maintainLaunchers() {
         enqueue {
-            await LauncherGenerator.maintainLaunchers()
+            self.removeUnusedLaunchers()
+            return await LauncherGenerator.maintainLaunchers()
+        }
+    }
+
+    /// Deletes the launcher of every folder that has no tile in the Dock. A
+    /// removal that failed part way left one behind, and the upkeep rebuilt it
+    /// with every new helper. Skipped when the Dock's list reads empty: a
+    /// preference that could not be read must not take every launcher with it.
+    private func removeUnusedLaunchers() {
+        invalidateDockCache()
+        guard !dockURLSet().isEmpty else { return }
+        let fm = FileManager.default
+        guard let bundles = try? fm.contentsOfDirectory(
+            at: LauncherGenerator.launchersURL, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
+        ) else { return }
+        for bundle in bundles where bundle.pathExtension == "app" {
+            let folderURL = DockFoldersPath.baseURL.appending(
+                path: bundle.deletingPathExtension().lastPathComponent, directoryHint: .checkFileSystem)
+            if !isListedInDock(folderURL) { try? fm.removeItem(at: bundle) }
         }
     }
 

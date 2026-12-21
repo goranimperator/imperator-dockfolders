@@ -5,6 +5,9 @@ private struct PickerApp: Identifiable {
     let id: String
     let url: URL
     let name: String
+    /// `AppDiscovery.identityPath(of:)`: what "Added" and the open panel's
+    /// duplicate check compare.
+    let identity: String
     let icon: NSImage
 
     init(url: URL) {
@@ -12,8 +15,8 @@ private struct PickerApp: Identifiable {
         self.id = url.absoluteString
         self.name = url.deletingPathExtension().lastPathComponent
         // BrandBook 22.2: resolve symlinks for Cryptex-mounted apps.
-        let resolved = url.resolvingSymlinksInPath().path
-        self.icon = NSWorkspace.shared.icon(forFile: resolved)
+        self.identity = AppDiscovery.identityPath(of: url)
+        self.icon = NSWorkspace.shared.icon(forFile: identity)
     }
 }
 
@@ -31,8 +34,13 @@ struct AppPickerView: View {
         return allApps.filter { $0.name.localizedCaseInsensitiveContains(searchText) }
     }
 
-    private var existingAppPaths: Set<String> {
-        Set(folder.apps.map { $0.url.path })
+    /// The folder's apps by `AppDiscovery.identityPath(of:)`. Kept rather than
+    /// computed per row: resolving a path reads the disk, and the rows render
+    /// again on every keystroke in the search field.
+    @State private var addedPaths: Set<String> = []
+
+    private static func identities(of apps: [AppEntry]) -> Set<String> {
+        Set(apps.map { AppDiscovery.identityPath(of: $0.url) })
     }
 
     var body: some View {
@@ -58,8 +66,8 @@ struct AppPickerView: View {
                         .textFieldStyle(.plain)
                 }
                 .padding(8)
-                .background(Color(NSColor.controlBackgroundColor))
-                .cornerRadius(8)
+                .background(Color(nsColor: .controlBackgroundColor))
+                .clipShape(.rect(cornerRadius: 8))
 
                 // The scan covers /Applications and, when it is switched on,
                 // each external drive down to three levels. This reaches an app
@@ -113,20 +121,23 @@ struct AppPickerView: View {
         }
         .frame(width: 420, height: 500)
         .task {
+            addedPaths = Self.identities(of: folder.apps)
             // Walking every mounted drive can take a moment, and this used to
             // run on the main thread in onAppear, which froze the sheet while
-            // it ran. The icons are read back on the main actor.
-            let urls = await Task.detached(priority: .userInitiated) {
-                AppDiscovery.installedApps()
-            }.value
+            // it ran. The scan is `@concurrent`, at this task's priority
+            // (user-initiated); the icons are read back on the main actor.
+            let urls = await AppDiscovery.installedApps()
             allApps = urls.map { PickerApp(url: $0) }
             isScanning = false
+        }
+        .onChange(of: folder.apps) {
+            addedPaths = Self.identities(of: folder.apps)
         }
     }
 
     @ViewBuilder
     private func appRow(_ app: PickerApp) -> some View {
-        let alreadyAdded = existingAppPaths.contains(app.url.path)
+        let alreadyAdded = addedPaths.contains(app.identity)
         let isSelected = selectedURLs.contains(app.url)
         HStack(spacing: 12) {
             Image(nsImage: app.icon)
@@ -146,7 +157,6 @@ struct AppPickerView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
         .contentShape(Rectangle())
-        .cursor(alreadyAdded ? .operationNotAllowed : .pointingHand)
         .onTapGesture {
             guard !alreadyAdded else { return }
             if isSelected {
@@ -170,14 +180,20 @@ struct AppPickerView: View {
 
         // Chosen apps join the list selected rather than being added straight
         // away, so every app in this sheet is added by the same Done button.
-        for url in panel.urls where !existingAppPaths.contains(url.path) {
-            if !allApps.contains(where: { $0.url == url }) {
-                let app = PickerApp(url: url)
-                let index = allApps.firstIndex {
-                    $0.name.localizedCaseInsensitiveCompare(app.name) == .orderedDescending
-                } ?? allApps.endIndex
-                allApps.insert(app, at: index)
+        // An app the list already holds under another path (Safari picked inside
+        // its Cryptex) selects that row rather than adding a second one.
+        for url in panel.urls {
+            let identity = AppDiscovery.identityPath(of: url)
+            guard !addedPaths.contains(identity) else { continue }
+            if let listed = allApps.first(where: { $0.identity == identity }) {
+                selectedURLs.insert(listed.url)
+                continue
             }
+            let app = PickerApp(url: url)
+            let index = allApps.firstIndex {
+                $0.name.localizedCaseInsensitiveCompare(app.name) == .orderedDescending
+            } ?? allApps.endIndex
+            allApps.insert(app, at: index)
             selectedURLs.insert(url)
         }
         // A search term that does not match the chosen app would hide the row

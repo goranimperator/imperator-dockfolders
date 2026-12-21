@@ -12,7 +12,7 @@ IDENTITY     = $(or $(CODESIGN_IDENTITY),Imperator Dev)
 
 # What `release` stamps, and it is not BUILD_NUMBER. `release` makes one commit
 # before it tags, but every use of BUILD_NUMBER in that target expands BEFORE
-# that commit exists — so the number counts every commit except the release's
+# that commit exists: so the number counts every commit except the release's
 # own, and the build the tag points at claims to be one older than it is.
 # Shipped that way twice: v1.0.0 carries 52 against 53 commits, v1.0.1 carries
 # 54 against 55. Same count plus the commit `release` is about to make.

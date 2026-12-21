@@ -2,16 +2,16 @@ import Foundation
 import AppKit
 import Observation
 
-/// File paths and JSON shapes. Read from detached tasks (icon and launcher
+/// File paths and JSON shapes. Read off the main actor (icon and launcher
 /// generation), so it opts out of the module's default main-actor isolation.
 nonisolated enum DockFoldersPath {
     static let baseURL: URL = {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        return appSupport.appendingPathComponent("DockFolders")
+        return appSupport.appending(path: "DockFolders", directoryHint: .checkFileSystem)
     }()
 
     static func loadLabels(in folderURL: URL) -> [String: String] {
-        let file = folderURL.appendingPathComponent(".labels")
+        let file = folderURL.appending(path: ".labels", directoryHint: .checkFileSystem)
         guard let data = try? Data(contentsOf: file),
               let dict = try? JSONDecoder().decode([String: String].self, from: data) else {
             return [:]
@@ -20,12 +20,26 @@ nonisolated enum DockFoldersPath {
     }
 
     static func loadGridConfig(in folderURL: URL) -> GridConfig {
-        let file = folderURL.appendingPathComponent(".gridconfig")
+        let file = folderURL.appending(path: ".gridconfig", directoryHint: .checkFileSystem)
         guard let data = try? Data(contentsOf: file),
               let config = try? JSONDecoder().decode(GridConfig.self, from: data) else {
             return .default
         }
         return config
+    }
+}
+
+extension URL {
+    /// The path as the deprecated `path` property gives it: percent decoded,
+    /// with no trailing slash. `path(percentEncoded:)` keeps the slash a
+    /// directory URL ends with (`directoryHint: .checkFileSystem` adds one for
+    /// a directory on disk), and folder ids, the Dock URL variants and the
+    /// path compares are built without it. The two differ only for an encoded
+    /// slash or NUL (`%2F`, `%00`), which no file path produces.
+    nonisolated var fileSystemPath: String {
+        var path = path(percentEncoded: false)
+        while path.count > 1, path.hasSuffix("/") { path.removeLast() }
+        return path
     }
 }
 
@@ -53,7 +67,7 @@ final class FolderStore {
     }
 
     private func ensureBaseDirectory() {
-        if !fm.fileExists(atPath: Self.baseURL.path) {
+        if !fm.fileExists(atPath: Self.baseURL.fileSystemPath) {
             try? fm.createDirectory(at: Self.baseURL, withIntermediateDirectories: true)
         }
     }
@@ -90,19 +104,26 @@ final class FolderStore {
     /// Load a single folder by name without reloading the entire store.
     /// Used by the popup path for faster display.
     func loadFolder(named name: String) -> DockFolder? {
-        let folderURL = Self.baseURL.appendingPathComponent(name)
-        guard fm.fileExists(atPath: folderURL.path) else { return nil }
+        let folderURL = Self.baseURL.appending(path: name, directoryHint: .checkFileSystem)
+        guard fm.fileExists(atPath: folderURL.fileSystemPath) else { return nil }
         let apps = loadApps(in: folderURL)
         let isInDock = DockController.shared.isFolderInDock(folderURL)
         let gridConfig = DockFoldersPath.loadGridConfig(in: folderURL)
-        return DockFolder(id: folderURL.path, name: name, apps: apps, isInDock: isInDock, gridConfig: gridConfig)
+        return DockFolder(id: folderURL.fileSystemPath, name: name, apps: apps, isInDock: isInDock, gridConfig: gridConfig)
     }
 
     func refreshAll() {
         AppEntry.clearIconCache()
         reload()
-        Task.detached(priority: .utility) {
-            IconGenerator.regenerateAllIcons()
+        DockController.shared.regenerateAllIcons()
+    }
+
+    /// Reloads again once a Dock job has ended, so `isInDock` comes from the
+    /// Dock's own list rather than from the change that was asked for.
+    private func reload(after job: Task<Void, Never>) {
+        Task {
+            await job.value
+            reload()
         }
     }
 
@@ -124,7 +145,7 @@ final class FolderStore {
                 let apps = loadApps(in: folderURL)
                 let isInDock = DockController.shared.isFolderInDock(folderURL)
                 let gridConfig = DockFoldersPath.loadGridConfig(in: folderURL)
-                return DockFolder(id: folderURL.path, name: name, apps: apps, isInDock: isInDock, gridConfig: gridConfig)
+                return DockFolder(id: folderURL.fileSystemPath, name: name, apps: apps, isInDock: isInDock, gridConfig: gridConfig)
             }
 
         let savedOrder = loadFolderOrder()
@@ -177,7 +198,7 @@ final class FolderStore {
     }
 
     private func loadOrder(in folderURL: URL) -> [String] {
-        let orderFile = folderURL.appendingPathComponent(".apporder")
+        let orderFile = folderURL.appending(path: ".apporder", directoryHint: .checkFileSystem)
         guard let data = try? Data(contentsOf: orderFile),
               let list = try? JSONDecoder().decode([String].self, from: data) else {
             return []
@@ -186,7 +207,7 @@ final class FolderStore {
     }
 
     private func saveOrder(_ apps: [AppEntry], in folderURL: URL) {
-        let orderFile = folderURL.appendingPathComponent(".apporder")
+        let orderFile = folderURL.appending(path: ".apporder", directoryHint: .checkFileSystem)
         let names = apps.map { $0.localURL.lastPathComponent }
         if let data = try? JSONEncoder().encode(names) {
             try? data.write(to: orderFile)
@@ -194,7 +215,7 @@ final class FolderStore {
     }
 
     func saveLabel(for folder: DockFolder, appFilename: String, label: String?) {
-        let file = folder.url.appendingPathComponent(".labels")
+        let file = folder.url.appending(path: ".labels", directoryHint: .checkFileSystem)
         var labels = DockFoldersPath.loadLabels(in: folder.url)
         if let label = label, !label.isEmpty {
             labels[appFilename] = label
@@ -211,7 +232,7 @@ final class FolderStore {
     }
 
     func resetAllLabels(for folder: DockFolder) {
-        let file = folder.url.appendingPathComponent(".labels")
+        let file = folder.url.appending(path: ".labels", directoryHint: .checkFileSystem)
         try? fm.removeItem(at: file)
         labelsRevision += 1
         reload()
@@ -219,7 +240,7 @@ final class FolderStore {
 
     func resetAllLabelsAcrossFolders() {
         for folder in folders {
-            let file = folder.url.appendingPathComponent(".labels")
+            let file = folder.url.appending(path: ".labels", directoryHint: .checkFileSystem)
             try? fm.removeItem(at: file)
         }
         labelsRevision += 1
@@ -231,14 +252,13 @@ final class FolderStore {
     }
 
     func saveGridConfig(for folder: DockFolder, config: GridConfig) {
-        let file = folder.url.appendingPathComponent(".gridconfig")
+        let file = folder.url.appending(path: ".gridconfig", directoryHint: .checkFileSystem)
         if let data = try? JSONEncoder().encode(config) {
             try? data.write(to: file)
         }
 
         if folder.isInDock {
-            IconGenerator.generateIcon(for: folder.url)
-            DockController.shared.refreshDock()
+            DockController.shared.refreshIcon(forFolderAt: folder.url)
         }
 
         reload()
@@ -250,7 +270,7 @@ final class FolderStore {
     }
 
     private func loadFolderOrder() -> [String] {
-        let file = Self.baseURL.appendingPathComponent(".folderorder")
+        let file = Self.baseURL.appending(path: ".folderorder", directoryHint: .checkFileSystem)
         guard let data = try? Data(contentsOf: file),
               let list = try? JSONDecoder().decode([String].self, from: data) else {
             return []
@@ -259,8 +279,11 @@ final class FolderStore {
     }
 
     private func saveFolderOrder() {
-        let file = Self.baseURL.appendingPathComponent(".folderorder")
-        let names = folders.map { $0.name }
+        writeFolderOrder(folders.map { $0.name })
+    }
+
+    private func writeFolderOrder(_ names: [String]) {
+        let file = Self.baseURL.appending(path: ".folderorder", directoryHint: .checkFileSystem)
         if let data = try? JSONEncoder().encode(names) {
             try? data.write(to: file)
         }
@@ -268,15 +291,14 @@ final class FolderStore {
 
     /// `refreshDock: false` writes the order and leaves the Dock alone. The
     /// folder editor passes it while arranging, because refreshing restarts the
-    /// whole Dock, synchronously, and doing that on every drop froze the window
-    /// and made the Dock flash once per moved icon. The editor calls
-    /// `refreshDockIcon(forFolderAt:)` once when arranging ends instead.
+    /// whole Dock, and doing that on every drop made the Dock flash once per
+    /// moved icon. The editor calls `refreshDockIcon(forFolderAt:)` once when
+    /// arranging ends instead.
     func reorderApps(in folder: DockFolder, to newOrder: [AppEntry], refreshDock: Bool = true) {
         saveOrder(newOrder, in: folder.url)
 
         if refreshDock && folder.isInDock {
-            IconGenerator.generateIcon(for: folder.url)
-            DockController.shared.refreshDock()
+            DockController.shared.refreshIcon(forFolderAt: folder.url)
         }
 
         reload()
@@ -284,22 +306,25 @@ final class FolderStore {
 
     /// Regenerates a folder's icon and refreshes the Dock, if the folder is in
     /// it. Looked up by URL so a caller can still settle a folder the user has
-    /// navigated away from.
+    /// navigated away from. Returns at once: the Dock work runs in
+    /// DockController's queue.
     func refreshDockIcon(forFolderAt url: URL) {
         guard let folder = folders.first(where: { $0.url == url }), folder.isInDock else { return }
-        IconGenerator.generateIcon(for: folder.url)
-        DockController.shared.refreshDock()
+        DockController.shared.refreshIcon(forFolderAt: folder.url)
     }
 
     func createFolder(name: String) throws {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        let url = Self.baseURL.appendingPathComponent(trimmed)
+        let url = Self.baseURL.appending(path: trimmed, directoryHint: .checkFileSystem)
         try fm.createDirectory(at: url, withIntermediateDirectories: false)
         reload()
     }
 
     func deleteFolder(_ folder: DockFolder) throws {
+        if UserDefaults.standard.string(forKey: DefaultFolder.key) == folder.name {
+            UserDefaults.standard.removeObject(forKey: DefaultFolder.key)
+        }
         if folder.isInDock {
             DockController.shared.removeFromDock(folder.url)
         }
@@ -316,12 +341,19 @@ final class FolderStore {
             DockController.shared.removeFromDock(folder.url)
         }
 
-        let newURL = Self.baseURL.appendingPathComponent(trimmed)
+        let newURL = Self.baseURL.appending(path: trimmed, directoryHint: .checkFileSystem)
         try fm.moveItem(at: folder.url, to: newURL)
+        // The sidebar order is kept by name: the new name takes the old one's place,
+        // or the reload below would list the folder as new, at the bottom. Written from
+        // the order on screen, so a list that was still alphabetical keeps its place too.
+        writeFolderOrder(folders.map { $0.name == folder.name ? trimmed : $0.name })
+        // The default folder is kept by name, so it follows the rename.
+        if UserDefaults.standard.string(forKey: DefaultFolder.key) == folder.name {
+            UserDefaults.standard.set(trimmed, forKey: DefaultFolder.key)
+        }
 
         if wasInDock {
-            IconGenerator.generateIcon(for: newURL)
-            DockController.shared.addToDock(newURL)
+            reload(after: DockController.shared.addToDock(newURL))
         }
 
         reload()
@@ -329,15 +361,14 @@ final class FolderStore {
 
     func addApp(to folder: DockFolder, appURL: URL) throws {
         let linkName = appURL.lastPathComponent
-        let linkURL = folder.url.appendingPathComponent(linkName)
+        let linkURL = folder.url.appending(path: linkName, directoryHint: .checkFileSystem)
 
-        guard !fm.fileExists(atPath: linkURL.path) else { return }
+        guard !fm.fileExists(atPath: linkURL.fileSystemPath) else { return }
 
         try fm.createSymbolicLink(at: linkURL, withDestinationURL: appURL)
 
         if folder.isInDock {
-            IconGenerator.generateIcon(for: folder.url)
-            DockController.shared.refreshDock()
+            DockController.shared.refreshIcon(forFolderAt: folder.url)
         }
 
         reload()
@@ -348,20 +379,27 @@ final class FolderStore {
         try? fm.removeItem(at: app.localURL)
 
         if refreshDock && folder.isInDock {
-            IconGenerator.generateIcon(for: folder.url)
-            DockController.shared.refreshDock()
+            DockController.shared.refreshIcon(forFolderAt: folder.url)
         }
 
         reload()
     }
 
+    /// Returns at once. The reload here already shows the folder in or out of
+    /// the Dock (DockController answers with the change asked for); the one
+    /// after the job reads the Dock's own list.
     func toggleDock(for folder: DockFolder) {
         if folder.isInDock {
-            DockController.shared.removeFromDock(folder.url)
+            reload(after: DockController.shared.removeFromDock(folder.url))
         } else {
-            IconGenerator.generateIcon(for: folder.url)
-            DockController.shared.addToDock(folder.url)
+            reload(after: DockController.shared.addToDock(folder.url))
         }
         reload()
     }
+}
+
+/// The folder the main window opens on, chosen in Settings. Kept by name, since a
+/// folder's id is its path and changes when it is renamed; empty means none.
+enum DefaultFolder {
+    static let key = "defaultFolder"
 }

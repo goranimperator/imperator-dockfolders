@@ -3,19 +3,24 @@ import SwiftUI
 struct ContentView: View {
     @Environment(FolderStore.self) private var store
     @State private var selectedFolder: DockFolder?
+    @AppStorage(DefaultFolder.key) private var defaultFolder: String = ""
     @State private var showNewFolderSheet = false
-    @State private var addFolderHovered = false
-    @State private var optionsHovered = false
     @State private var refreshSpinAngle: Double = 0
     @State private var showResetNamesAlert = false
     @AppStorage("cutAppNames") private var cutAppNames: Bool = false
-    @AppStorage("sidebarOptionsExpanded") private var optionsExpanded = false
+    /// Always starts closed: open state lives only as long as the window, as in
+    /// Imperator MenuBarFolders' sidebar.
+    @State private var optionsExpanded = false
 
-    /// Width of the trailing control column in the sidebar settings rows. The
-    /// switch, the refresh pill and the reset pill all sit in this column and
-    /// are right-aligned inside it, so their right edges line up regardless of
-    /// each control's own intrinsic width.
+    /// Width of the trailing control column in the sidebar option rows. The switch
+    /// and the pills are right-aligned in it, so their right edges line up.
     private static let trailingControlWidth: CGFloat = 30
+
+    /// The sidebar at its widest, the split view's 1pt divider and the detail pane at its
+    /// narrowest: the window is never smaller, so neither pane is squeezed and clipped.
+    static let sidebarMaxWidth: CGFloat = 300
+    static let detailMinWidth: CGFloat = 500
+    static let minimumSize = CGSize(width: sidebarMaxWidth + 1 + detailMinWidth, height: 500)
 
     var body: some View {
         HSplitView {
@@ -31,16 +36,9 @@ struct ContentView: View {
 
                     HStack {
                         Button(action: { showNewFolderSheet = true }) {
-                            Label("Add Folder", systemImage: "plus.circle.fill")
-                                .font(.system(size: 13))
-                                .opacity(addFolderHovered ? 1.0 : 0.5)
+                            SidebarActionLabel(systemImage: "folder.badge.plus", title: "Add Folder")
                         }
-                        .buttonStyle(.borderless)
-                        .onHover { h in
-                            withAnimation(.easeInOut(duration: 0.1)) {
-                                addFolderHovered = h
-                            }
-                        }
+                        .buttonStyle(PressedButtonStyle())
                         Spacer()
                     }
                     .padding(.horizontal, 20)
@@ -50,15 +48,31 @@ struct ContentView: View {
 
                     optionsSection
                 }
-                .frame(minWidth: 200, idealWidth: 220, maxWidth: 300)
+                .frame(minWidth: 200, idealWidth: 240, maxWidth: Self.sidebarMaxWidth)
 
+            // The detail pane keeps room for its header and bar, so the window cannot
+            // be dragged small enough to break them (as in Imperator MenuBarFolders).
             if let folder = selectedFolder {
                 FolderDetailView(folder: folder, selectedFolder: $selectedFolder)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(minWidth: Self.detailMinWidth, maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                Text("Select a folder")
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                VStack(spacing: 12) {
+                    Image(systemName: "folder")
+                        .font(.system(size: 48))
+                        .foregroundStyle(.tertiary)
+                    // The size of the sidebar's Add Folder (13pt).
+                    Text("Choose a Folder")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                }
+                .frame(minWidth: Self.detailMinWidth, maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .frame(minWidth: Self.minimumSize.width, minHeight: Self.minimumSize.height)
+        // Opens on the default folder chosen in Settings, if there is one.
+        .onAppear {
+            if selectedFolder == nil {
+                selectedFolder = store.folders.first { $0.name == defaultFolder }
             }
         }
         .sheet(isPresented: $showNewFolderSheet) {
@@ -87,7 +101,9 @@ struct ContentView: View {
     private func updateRow(_ update: UpdateChecker.Release) -> some View {
         HStack(spacing: 10) {
             Image(systemName: "arrow.down.circle.fill")
-                .font(.system(size: 16))
+                .resizable()
+                .scaledToFit()
+                .frame(width: SidebarActionLabel.iconSize, height: SidebarActionLabel.iconSize)
                 .foregroundStyle(.primary)
             VStack(alignment: .leading, spacing: 1) {
                 Text("Version \(update.version) is out")
@@ -117,26 +133,19 @@ struct ContentView: View {
     /// as their heading.
     private var optionsSection: some View {
         VStack(spacing: 0) {
-            Button {
-                withAnimation(.easeInOut(duration: 0.2)) { optionsExpanded.toggle() }
-            } label: {
-                HStack(spacing: 6) {
-                    Label("Options", systemImage: "slider.horizontal.3")
-                        .font(.system(size: 13))
-                    Spacer()
+            Button(action: toggleOptions) {
+                HStack(spacing: SidebarActionLabel.gap) {
+                    SidebarActionLabel(systemImage: "slider.horizontal.3", title: "Options")
+                    Spacer(minLength: 4)
+                    // Turns a quarter, so the same glyph says closed and open. Instantly.
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Color.secondary)
                         .rotationEffect(.degrees(optionsExpanded ? 90 : 0))
                 }
-                .opacity(optionsHovered ? 1.0 : 0.5)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.borderless)
-            .onHover { h in
-                withAnimation(.easeInOut(duration: 0.1)) {
-                    optionsHovered = h
-                }
-            }
+            .buttonStyle(PressedButtonStyle())
             .accessibilityValue(optionsExpanded ? "Expanded" : "Collapsed")
             .padding(.horizontal, 20)
             .padding(.top, 10)
@@ -148,17 +157,14 @@ struct ContentView: View {
                         "Cut app names",
                         detail: "Long names take one line in the Dock popup. Names you typed yourself always show in full."
                     ) {
+                        // Scaled from its trailing edge, so the drawn switch ends where
+                        // the pills below end (7.2).
                         Toggle("", isOn: $cutAppNames)
                             .toggleStyle(.switch)
-                            .scaleEffect(0.55)
+                            .scaleEffect(0.55, anchor: .trailing)
                             .tint(AppColors.brand)
                             .labelsHidden()
-                            // scaleEffect only scales the rendering: the switch
-                            // still claims its full 54x24 fitting size in layout,
-                            // so without this the drawn capsule sits ~12pt short
-                            // of the pills below it. Sizing the frame to the drawn
-                            // size makes layout match what is on screen.
-                            .frame(width: SwitchMetrics.size.width, height: SwitchMetrics.size.height)
+                            .frame(height: 16)
                     }
 
                     optionRow(
@@ -166,7 +172,7 @@ struct ContentView: View {
                         detail: "Rereads every folder and redraws the icons. For when an app's icon has changed."
                     ) {
                         PillIconButton(
-                            systemImage: "arrow.triangle.2.circlepath",
+                            image: Image(systemName: "arrow.triangle.2.circlepath"),
                             backgroundColor: .white,
                             iconColor: .black,
                             rotation: refreshSpinAngle
@@ -185,7 +191,7 @@ struct ContentView: View {
                             detail: "Removes the names you typed in every folder. Each app gets its own name back."
                         ) {
                             PillIconButton(
-                                systemImage: "arrow.counterclockwise",
+                                image: Image(nsImage: ResetIcon.image),
                                 backgroundColor: .white,
                                 iconColor: .black
                             ) {
@@ -197,9 +203,15 @@ struct ContentView: View {
                 }
                 .padding(.horizontal, 20)
                 .padding(.bottom, 12)
-                .transition(.opacity)
             }
         }
+    }
+
+    /// No animation: it snaps open and shut, as accordions do in every Imperator app.
+    private func toggleOptions() {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { optionsExpanded.toggle() }
     }
 
     /// One option: its title and control on a line, fine print underneath.
@@ -245,7 +257,8 @@ struct NewFolderSheet: View {
                 .font(.headline)
 
             TextField("Folder name", text: $name)
-                .textFieldStyle(.roundedBorder)
+                .textFieldStyle(.bordered)
+                .textInputBorderShape(.roundedRectangle)
                 .frame(width: 260)
                 .onSubmit { create() }
 
@@ -275,5 +288,30 @@ struct NewFolderSheet: View {
         } catch {
             errorMessage = "Could not create folder: \(error.localizedDescription)"
         }
+    }
+}
+
+/// The icon and title of one of the sidebar's action rows: Add Folder, Options. Every
+/// icon is fitted into the same square and the gap after it is one constant, so the
+/// titles share a left edge (as in Imperator MenuBarFolders).
+struct SidebarActionLabel: View {
+    let systemImage: String
+    let title: String
+
+    /// The square every icon is fitted into.
+    static let iconSize: CGFloat = 15
+    /// From the icon to the title.
+    static let gap: CGFloat = 6
+
+    var body: some View {
+        HStack(spacing: Self.gap) {
+            Image(systemName: systemImage)
+                .resizable()
+                .scaledToFit()
+                .frame(width: Self.iconSize, height: Self.iconSize)
+            Text(title)
+        }
+        .font(.system(size: 13))
+        .foregroundStyle(Color.secondary)
     }
 }

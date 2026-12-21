@@ -4,9 +4,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Imperator DockFolders
 
-macOS app (Swift/SwiftUI/AppKit) that creates custom app folder shortcuts in the Dock. Minimum macOS 26, no App Sandbox.
+macOS app (Swift/SwiftUI/AppKit) that creates custom app folder shortcuts in the Dock. Minimum macOS 27.3, no App Sandbox.
 
-This app is part of the Imperator family. Visual + structural rules live in the **Imperator Apps BrandBook** at `https://gitlab.com/goranimperator/imperator-mac-apps-brandbook` — pull and read it before doing any UI work. DockFolders is already aligned: forced dark mode, brand-only red accent (`#A01818` via `AppColors.brand`, never bare `Color.accentColor`), and the standard `AppColors` / `HoverButton` / `PillIconButton` / `ViewExtensions` boilerplate is in place.
+This app is part of the Imperator family. Visual + structural rules live in the **Imperator Apps BrandBook** at `https://github.com/goranimperator/imperator-apps-brandbook`: pull and read it before doing any UI work. DockFolders is already aligned: forced dark mode, brand-only red accent (`#A01818` via `AppColors.brand`, never bare `Color.accentColor`), and the standard `AppColors` / `PillIconButton` / `ViewExtensions` boilerplate is in place.
 
 ## Build, deploy, run
 
@@ -16,7 +16,7 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
   xcodebuild -project DockFolders/DockFolders.xcodeproj \
   -scheme DockFolders -configuration Release build
 
-# Deploy + restart. Always rm -rf first — plain `cp -R` will not overwrite
+# Deploy + restart. Always rm -rf first: plain `cp -R` will not overwrite
 # the existing bundle, so the old binary lingers in /Applications.
 pkill -x "Imperator DockFolders" 2>/dev/null; sleep 1
 rm -rf "/Applications/Imperator DockFolders.app"
@@ -24,7 +24,7 @@ cp -R ~/Library/Developer/Xcode/DerivedData/DockFolders-*/Build/Products/Release
 open "/Applications/Imperator DockFolders.app"
 ```
 
-The build phase runs `codesign --sign "Imperator Dev" --force --deep` automatically. `PRODUCT_NAME`, `CFBundleDisplayName`, the window title, and the runtime process name (set via `ProcessInfo.processInfo.setValue(...)` in `applicationWillFinishLaunching`) are all `Imperator DockFolders`. The launcher helper checks for the app by bundle identifier — if you ever rename the product or bundle id, also patch `MouseLocation/main.swift`.
+The build phase runs `codesign --sign "Imperator Dev" --force --deep` automatically. `PRODUCT_NAME`, `CFBundleDisplayName`, the window title, and the runtime process name (set via `ProcessInfo.processInfo.processName = ...` in `applicationWillFinishLaunching`, brandbook 15.2) are all `Imperator DockFolders`. The launcher helper checks for the app by bundle identifier: if you ever rename the product or bundle id, also patch `MouseLocation/main.swift`.
 
 There are no tests in this project. Verification is manual: build, deploy, restart, click around.
 
@@ -40,17 +40,25 @@ There are no tests in this project. Verification is manual: build, deploy, resta
     .labels            JSON {"Slack.app": "Custom label", ...}
     Safari.app         symlink -> /Applications/Safari.app
     Slack.app          symlink -> /Applications/Slack.app
-  .folderorder         JSON ["Dev", "Games", ...], the sidebar order
+  .folderorder         JSON ["Dev", "Games", ...], the sidebar order, by name: renameFolder writes the new name into the old one's place
   .launchers/
     FolderName.app/    generated launcher bundle (custom .icns + compiled helper binary)
 ```
 
 `FolderStore.reload()` rebuilds the in-memory `DockFolder` list from disk; every mutation writes through and reloads. `DockFoldersPath` enum lives inside `FolderStore.swift` and is the only place that knows about file paths or JSON shape.
 
+Folder and file URLs are built with `appending(path:directoryHint: .checkFileSystem)` and
+`URL(filePath:directoryHint: .checkFileSystem)`: a URL to a directory that exists on disk ends with
+a slash, as `appendingPathComponent` and `URL(fileURLWithPath:)` gave it. Paths are read with
+`URL.fileSystemPath` (in `FolderStore.swift`): `path(percentEncoded: false)` without that slash, as
+the deprecated `path` gave it. Folder ids, the Dock entry string, the Dock URL variants and every
+path compare depend on these exact strings. `.inferFromPath` or a bare `path(percentEncoded:)`
+changes them.
+
 ### Launcher → app IPC
 
 When the user clicks a dock folder icon, LaunchServices runs the launcher .app's
-`Contents/MacOS/launch` — a copy of the compiled helper (`MouseLocation/main.swift`), NOT a shell
+`Contents/MacOS/launch`: a copy of the compiled helper (`MouseLocation/main.swift`), NOT a shell
 script. One binary does the whole chain in-process (the old bash + mousepos + pgrep + notifyutil
 chain spawned four processes per click and roughly doubled click-to-popup):
 
@@ -61,7 +69,7 @@ chain spawned four processes per click and roughly doubled click-to-popup):
 3. App already running (`NSRunningApplication` check): posts Darwin notification
    `com.dockfolders.open` via `CFNotificationCenterPostNotification`; `AppDelegate` listens via
    `CFNotificationCenterGetDarwinNotifyCenter()` and opens the popup.
-4. App not running: launches it via `NSWorkspace.openApplication` with `--background` — **no
+4. App not running: launches it via `NSWorkspace.openApplication` with `--background`: **no
    notification**. The app consumes the handoff file itself at launch
    (`consumePendingHandoff()`, freshness-guarded to 10s). Darwin notifications are not queued, so
    a notification posted while the app was still in dyld was silently lost and the first Dock
@@ -74,18 +82,26 @@ The helper is compiled by the **Build mousepos Helper** build phase from `MouseL
 into `Contents/MacOS/mousepos`; `LauncherGenerator.generateLauncher()` copies it into each launcher
 bundle as `launch`, and `ensureMouseposHelper()` still mirrors it to `.launchers/mousepos` so
 launcher bundles generated by pre-1.0.1 versions keep working until regenerated (run outside a
-bundle the helper prints `x\ny` on stdout — the old script contract; keep that branch).
+bundle the helper prints `x\ny` on stdout: the old script contract; keep that branch).
 
 Launcher bundle lifecycle rules (each guards against a real, observed white-Dock-tile bug):
-- Bundles are built in a **unique staging dir** and atomically swapped into place — the Dock
+- Bundles are built in a **unique staging dir** and atomically swapped into place: the Dock
   re-harvests tile icons when a bundle changes on disk, and a harvest that catches a half-written
   bundle is cached as "no icon" (white generic tile). Unique staging names also make concurrent
-  builds (launch-time detached task vs MainActor mutations) independent.
-- The staged bundle is **validated** (launch + Info.plist + AppIcon.icns) before the swap; it is
-  stamped with `DFHelperHash` (SHA-256 of the helper), so a partial build reaching the live path
-  would be skipped as "current" forever.
-- `updateAllLaunchersIfNeeded()` regenerates **only** bundles whose hash differs, and the caller
-  restarts the Dock only when something was regenerated. Do not bring back
+  builds (the launch-time `LauncherGenerator.maintainLaunchers()` vs the Dock work queue) independent.
+- The staged bundle is **validated** (launch + Info.plist + AppIcon.icns) before the swap: it
+  already carries the current helper, so a partial build reaching the live path would be skipped as
+  "current" forever.
+- The launcher's `AppIcon.icns` is drawn once at 1024 and scaled into all ten slots (16 to 512 at 1x
+  and 2x), written by ImageIO (`com.apple.icns`), so every slot is sRGB. Goran chose sRGB over the
+  Display P3 the old screen-following drawing gave (2026-12-20; the difference is 0.13/255 on
+  average, at most 37 on vivid colours).
+- `updateAllLaunchersIfNeeded()` regenerates **only** bundles whose helper's code differs, compared
+  by CDHash (`codeDirectoryHash(of:)`, the Security framework's `kSecCodeInfoUnique`), and the caller
+  restarts the Dock only when something was regenerated. Never compare a hash of the whole file:
+  the signature carries its signing time, so every build differed, every new version rebuilt every
+  launcher at its first launch and restarted the Dock, and a Dock restart brings every minimized
+  window back onto the screen (fixed 2026-12-20). Do not bring back
   regenerate-everything-at-every-launch.
 
 Do not move the helper compile back to runtime:
@@ -97,7 +113,9 @@ Do not move the helper compile back to runtime:
 
 `DockController.swift` writes launcher .app bundles into `com.apple.dock`'s `persistent-apps` (not `persistent-others`) so they appear among regular apps.
 
-**A Dock tile is tied to a folder by the file it stands for, never by its title.** A folder named after an app in the same Dock ("Safari") has that app's title too; matching titles anchored the folder's popup over Safari and let a click on Safari open the folder. `LauncherGenerator.folderName(forDockURL:)` is the one mapping: a tile is a folder's if its URL is `.launchers/<name>.app` (or, for entries from the first release, the folder directory itself). `DockIconLocator` reads the tile's `AXURL` and `DockController` parses the stored `_CFURLString`, both through that function, string work only, since the click path calls it for every tile. `addToDock` writes a real file URL (`absoluteString`, so `#`, `?`, `%` are encoded) and XML-escapes it for the `defaults` plist; escaping only spaces broke names like "Dev #1", and a raw `&` made the plist invalid so nothing was added. Direct plist read/write via `CFPreferences` + `killall Dock` to apply. URL variants with spaces and `%20` encoding are normalized when matching existing entries.
+**A Dock tile is tied to a folder by the file it stands for, never by its title.** A folder named after an app in the same Dock ("Safari") has that app's title too; matching titles anchored the folder's popup over Safari and let a click on Safari open the folder. `LauncherGenerator.folderName(forDockURL:)` is the one mapping: a tile is a folder's if its URL is `.launchers/<name>.app` (or, for entries from the first release, the folder directory itself). `DockIconLocator` reads the tile's `AXURL` and `DockController` parses the stored `_CFURLString`, both through that function, string work only, since the click path calls it for every tile. `addToDock` writes a real file URL (`absoluteString`, so `#`, `?`, `%` are encoded) and XML-escapes it for the `defaults` plist; escaping only spaces broke names like "Dev #1", and a raw `&` made the plist invalid so nothing was added. The list is read through `CFPreferences`, after `CFPreferencesAppSynchronize`, because the Dock and `defaults` write it from other processes. URL variants with spaces and `%20` encoding are normalized when matching existing entries.
+
+All Dock work runs as one queue in `DockController`: jobs in order, and one `killall Dock` when the queue empties. **Every Dock restart brings every minimized window back onto the screen**; Goran accepts that for speed (2026-12-20). Tried and taken out: Add to Dock through `CoreDockAddFileToDock` (private, HIServices), which in his test was slower and still ended in a restart. Weighed and not built: removing through the tile's own menu (`AXShowMenu`), which shows the menu on screen. Nothing here may move the pointer or post mouse events (Goran, 2026-12-20).
 
 ### Popup panel
 
@@ -108,13 +126,13 @@ The background is Liquid Glass, and the rules for it are BrandBook section 24, n
 - The choice is **Settings → Folder panel → Background** (`popupBackground`, `PopupBackground`). The default is `darkFrost`: the popup floats over whatever is behind the Dock, and names under icons must stay readable over any wallpaper or window. Glass is the exception that lets that content show.
 - The outline mask is set in `FolderPopupController.show()` on the `NSHostingView`, from `PopupShape` at the panel's measured size with the arrow at the panel's centre, and `hasShadow` is off in both places a panel is made.
 - The dark fill is drawn by SwiftUI inside `PopupShape` under the glass; only Glass uses a glass `.tint`. Frost and Dark frost use `.regular`, not `.clear`, because `.clear` let the Dock's own label for the clicked tile show through the panel.
-- This glass background replaces the `.hudWindow` `NSVisualEffectView` that BrandBook 6.3 once locked. The app is macOS 26+ only, so there is no fallback to it.
+- This glass background replaces the `.hudWindow` `NSVisualEffectView` that BrandBook 6.3 once showed (gone from the book since 2026-12-21). The app is macOS 27.3+ only, so there is no fallback to it.
 
 If a macOS update changes how the glass looks, 24.2 says what to check.
 
-- Dismissal: outside mouse-downs fed from the app-wide CGEvent tap (see Popup latency) + local Escape-key monitor. The 200ms pointer check (`checkMouseDismiss`) skips while the mouse button is down, and once a click-and-drag swipe has started (`swipeKeepsOpen`) the popup stays open until the pointer has been back inside, so a swipe released past the panel's side does not close it mid page turn. `dismiss()` drops the content view, so cells' `onDisappear` runs and a pushed cursor is popped. The event-tap fast path only counts a mouse-up as a Dock click if the button went down within 12pt of it.
+- Dismissal: outside mouse-downs fed from the app-wide CGEvent tap (see Popup latency) + local Escape-key monitor. The 200ms pointer check (`checkMouseDismiss`) skips while the mouse button is down, and once a click-and-drag swipe has started (`swipeKeepsOpen`) the popup stays open until the pointer has been back inside, so a swipe released past the panel's side does not close it mid page turn. `dismiss()` drops the content view, the folder's icons and its pager with it, while the panel waits hidden; `show()` builds a fresh hosting view each time. The event-tap fast path only counts a mouse-up as a Dock click if the button went down within 12pt of it.
 - Paging: trackpad swipe, mouse wheel, page dots, and click-and-drag (ported from MenuBarFolders). An app cell is not a tap gesture: one `DragGesture(minimumDistance: 0)` decides, so a press that never travels launches the app and a swipe that started on an icon never does.
-- Cell width comes from `PopupIconSize` (Settings → Folder panel → Icon sizes, `popupIconSize`: xs 40/60, s 52/72 the default, m 64/88 (the size before sizes existed), l 76/104, xl 88/120 as icon/cell pt, label font 9/10/11/12/13, header font 16/18/20/20/20; `headerGap` under the folder name is measured per size, 3/2/0/-1/-2pt, so the name sits as far from the first row of icon art as from the top edge of the panel, because the art has its own margin inside its frame that grows with the icon; the Settings control is own buttons, not a radio-group `Picker`, which overwrote the stored value when the window opened) and is uniform across the grid so layout stays aligned even when the "Cut app names" setting truncates names — that toggle only changes line count, never cell size. Empty placeholder cells and `pageWidth` use the same width.
+- Cell width comes from `PopupIconSize` (Settings → Folder panel → Icon sizes, `popupIconSize`: xs 40/60, s 52/72 the default, m 64/88 (the size before sizes existed), l 76/104, xl 88/120 as icon/cell pt, label font 9/10/11/12/13, header font 16/18/20/20/20; `headerGap` under the folder name is measured per size, 3/2/0/-1/-2pt, so the name sits as far from the first row of icon art as from the top edge of the panel, because the art has its own margin inside its frame that grows with the icon; the Settings control is own buttons, not a radio-group `Picker`, which overwrote the stored value when the window opened) and is uniform across the grid so layout stays aligned even when the "Cut app names" setting truncates names: that toggle only changes line count, never cell size. Empty placeholder cells and `pageWidth` use the same width.
 - Custom app labels always render in full (2 lines) regardless of cut mode.
 
 ### Swipe / scroll handling
@@ -128,13 +146,13 @@ Both feed `PageSwipeAccumulator` (in `FolderDetailView.swift`, ported from MenuB
 
 ### Icon generation
 
-`IconGenerator.generateIcon(for:)` renders a 1024×1024 folder icon: rounded-rect background (macOS-matching 22.37% corner radius, alpha-tuned for dark mode), subtle border stroke, and the grid of app icons inside. Writes the same icon both to the folder directory and the launcher .app bundle. `regenerateAllIcons()` reruns for every folder.
+`IconGenerator.generateIcon(for:)` renders a 1024×1024 sRGB folder icon: the whole canvas filled dark (30/255 grey; macOS applies its own squircle mask to an app icon) and the grid of app icons inside. There is no light variant and no appearance check: the app is always dark (BrandBook 14.1). Writes the same icon both to the folder directory and the launcher .app bundle. `regenerateAllIcons()` reruns for every folder.
 
-`FolderStore` triggers `IconGenerator.generateIcon(for:)` + `DockController.refreshDock()` on every mutation (`saveGridConfig`, `reorderApps`, `addApp`/`removeApp`, `renameFolder`). `applicationWillTerminate` does not have time to run icon generation, so a manual "Update Icon" button is also exposed in `GridSettingsBar` for cases where regeneration was missed.
+`FolderStore` asks `DockController.refreshIcon(forFolderAt:)` after a change to a folder in the Dock (`saveGridConfig`, `reorderApps`, `addApp`/`removeApp`); `renameFolder` takes the folder out of the Dock and puts it back under its new name. The Dock work queue draws the icon off the main thread and restarts the Dock once, when the queue empties (see the Dock integration notes).
 
 ### macOS Sequoia / Cryptex symlinks
 
-System apps like Safari, Mail, and Maps live behind Cryptex symlinks on macOS 15+. URL-based `FileManager.contentsOfDirectory(at:includingPropertiesForKeys:)` silently skips these. `AppDiscovery.swift` uses the string-based `contentsOfDirectory(atPath:)` API instead, and `AppEntry.cachedIcon` + `AppPickerView.PickerApp.init` both call `.resolvingSymlinksInPath()` before reading the icon so Cryptex-mounted apps return the correct appearance-aware artwork. See BrandBook section 22.
+System apps like Safari, Mail, and Maps live behind Cryptex symlinks on macOS 15+. URL-based `FileManager.contentsOfDirectory(at:includingPropertiesForKeys:)` silently skips these. `AppDiscovery.swift` uses the string-based `contentsOfDirectory(atPath:)` API instead, and `AppEntry.cachedIcon` + `AppPickerView.PickerApp.init` both call `.resolvingSymlinksInPath()` before reading the icon so Cryptex-mounted apps return the correct appearance-aware artwork. The picker's "Added" mark and its open-panel duplicate check compare `AppDiscovery.identityPath(of:)` on both sides: the scan lists `/Applications/Safari.app`, a folder's link resolves to `/System/Cryptexes/App/...` and the open panel can return the `/System/Volumes/Preboot/...` path, and only a full symlink resolution brings all three to one string. Compared unresolved, Safari was never marked Added (fixed 2026-12-21). See BrandBook section 22.
 
 ### App discovery and external drives
 
@@ -150,8 +168,9 @@ as long as a network server takes to answer, and non-browsable or internal volum
 (same file) holds the master switch, default on, and the per-volume exclusions, keyed by volume
 NAME so the choice survives unplugging the drive.
 
-The scan runs in a detached task from `AppPickerView`; it used to run synchronously in
-`.onAppear`, which froze the sheet. `Choose Apps` in the picker is an `NSOpenPanel` and is the
+The scan is `@concurrent` (`AppDiscovery.installedApps()`), awaited from the picker's `.task`
+at its user-initiated priority; it used to run synchronously in `.onAppear`, which froze the
+sheet. `Choose Apps` in the picker is an `NSOpenPanel` and is the
 answer to anything the scan cannot reach, so do not raise the depth cap to chase a stray case.
 
 ### The app has no menu bar icon, and the MenuBarExtra scene must stay
@@ -164,28 +183,28 @@ Deleting that scene as cleanup breaks all three.
 
 ### Arranging the grid (iPhone / Launchpad model)
 
-`AppGridCarousel` in `FolderDetailView.swift` is a hand-placed layout driven by a plain
-`DragGesture`, not `onDrag`/`onDrop`. A system drag session floats a translucent snapshot and moves
-nothing until the drop, which is what made the old grid feel broken. Holding an app (380ms) or
-pressing **Arrange** starts arranging: icons wiggle, remove badges appear (only then), the held icon
-lifts and follows the pointer while the others slide out of its way, and resting it at a side edge
-turns the page. **Done**, Escape or a click on empty grid space ends it.
+`AppGridCarousel` in `FolderDetailView.swift` reorders with Apple's own drag to reorder
+(BrandBook 7.18): `.reorderable()` on the icons and `.reorderContainer(for:)` on the grid. Holding
+an app (380ms) or pressing **Arrange** starts arranging: icons wiggle, remove badges appear (only
+then), and the hold goes straight on into the drag without letting go (`GridPressNSView`). The
+dragged icon lifts, the others slide out of its way, SwiftUI hands over the move once on the drop,
+and `DropLanding.swift` glides the icon into its slot. A drag held within 36pt of a side edge turns
+the page after 550ms. Every page sits side by side in one `PagedGridLayout`, so a move to another
+page is an ordinary move. Only an app's icon and its name count as a hit: a click elsewhere in a
+cell ends arranging, and a drag there turns the page. **Done**, Escape or a click on empty grid
+space ends it.
 
 - The wiggle is a `TimelineView` (paused when not arranging), never `repeatForever`: a repeating
   animation leaks into every change in the same transaction and set the slide-into-slot wobbling.
 - While arranging, reorders and removals pass `refreshDock: false`; the Dock icon is regenerated and
   the Dock restarted once, when arranging ends. Refreshing per drop ran `killall Dock`
   synchronously on the main thread: the window froze and the Dock flashed once per moved icon.
-- `reorderable()` / `reorderContainer(for:)` (WWDC26) do the lift-and-placeholder natively but
-  require macOS 27, and do not cover the wiggle mode, the badges or page turning. Revisit only if
-  the minimum is raised to 27.
 
-The sidebar folder list (`FolderListView`) reorders the same way: positioned rows in a
-`ScrollView`, the row lifts and follows the pointer, the others slide, and one write on drop. It
-was a `List` with `.onMove`, which on macOS is the same system drag session. This departs from
-BrandBook 7.18 on purpose. There is no auto-scroll while dragging past the visible rows.
+The sidebar folder list (`FolderListView`) reorders the same way: `.reorderable()` on the rows and
+`.reorderContainer(for:)` on the stack, one write on drop. There is no auto-scroll while dragging
+past the visible rows.
 
-Rows have no hover state (BrandBook 7.5): the trash is revealed on the selected row, the row carries `.pointingHand`, and the grip is `.tertiary` at rest. Grid slots are clamped to `itemsPerPage - 1`: a page's rows can hold more slots than the page does (4 per row, 9 per page is 12 slots), and a drop in an empty one used to land on the next page.
+Rows have no hover state (BrandBook 7.5): every row shows its tools, the Dock toggle and the trash, in `.secondary`, no cursor changes, and nothing in a row changes under the pointer. The Dock toggle shows Apple's `dock.rectangle` while the folder is in the Dock and the house's slashed form of it (`DockGlyph`, drawn because SF Symbols has none, BrandBook 7.21) while it is not; a click adds or removes the folder, as the context menu and the detail header's button do. Grid slots are clamped to `itemsPerPage - 1`: a page's rows can hold more slots than the page does (4 per row, 9 per page is 12 slots), and a drop in an empty one used to land on the next page.
 
 ### Multiple displays: never `NSScreen.main`
 
@@ -204,12 +223,25 @@ Rows have no hover state (BrandBook 7.5): the trash is revealed on the selected 
 `SWIFT_APPROACHABLE_CONCURRENCY = YES`, the Xcode 27 template defaults: everything is
 `@MainActor` unless it says otherwise, and the compiler rejects data races.
 
-What runs off the main actor says so with `nonisolated`, and each one is there because a detached
-task calls it: `DockFoldersPath`, `GridConfig`, `LauncherGenerator` (launch-time launcher refresh),
-`AppDiscovery` and `VolumeScanSettings` (picker scan), `effectiveIsDark()` (icon redraw), plus the
-`Shape` types SwiftUI calls off the main actor. Anything that touches `NSApp`, a window or a view
-stays on the main actor. `effectiveIsDark()` answers true off the main thread instead of reading
-`NSApp.effectiveAppearance` there: that read was a real data race, and the app forces dark anyway.
+What runs off the main actor says so with `nonisolated`, and each one is there because a
+`@concurrent` function calls it: `DockFoldersPath`, `GridConfig`, `LauncherGenerator` (launch-time
+`maintainLaunchers()`), `AppDiscovery` and `VolumeScanSettings` (picker scan), `IconGenerator`
+(icon redraw), plus the `Shape` types SwiftUI calls off the main actor. Anything that touches
+`NSApp`, a window or a view stays on the main actor. No code uses `Task.detached`.
+
+Main-thread callbacks enter the main actor without a hop. The `NSApplicationDelegate` methods are
+main-actor, and the launch methods do their work before they return, so
+`applicationWillFinishLaunching` (dark appearance, accent, process name) is done before
+`applicationDidFinishLaunching` starts. Reopen still shows the main window in a `Task`, after
+AppKit's own reopen handling, the order it has always had. The Darwin
+notification callback (the Darwin center calls back on the main thread, measured for a post from
+the main thread, another thread and another process) and the Dock click event tap (its run loop
+source is on the main run loop) use `MainActor.assumeIsolated`. So do the two run-loop timers, the
+popup's 200ms pointer check and the hourly update tick, added to `RunLoop.main` in the `.default`
+mode, as `Timer.scheduledTimer` scheduled them. Keep them run-loop timers in `.default`: they pause
+while AppKit tracks an event (an open menu, a live resize), and a `Task.sleep` loop would not. The
+wake listener is the typed `NSWorkspace.DidWakeMessage` observer; its token is stored, because an
+observation ends when its token is released.
 
 `FolderStore` is `@Observable`; views read it with `@Environment(FolderStore.self)`. No
 `ObservableObject`, `@Published` or `@EnvironmentObject` remain.
@@ -236,14 +268,14 @@ previous one, or 404. The checker treats that as a failed check and retries.
 Folder name in the sidebar, folder name in the detail header, and per-app label in the grid all use the same flow:
 
 - `Text(...)` with `.onTapGesture(count: 2)` enters edit mode.
-- A `TextField` is shown with `@FocusState`, `.onExitCommand`, and an `NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown)` click-outside monitor installed only while editing.
+- A `TextField` is shown with `@FocusState`, focused from the field's own `.onAppear` (brandbook 19; no delayed dispatch), and committed by `.onSubmit` (Return) and when it loses focus (an `onChange` of the focus state). Escape (`.onExitCommand`) ends the edit and keeps the old name in all three, the folder name, a grid label and a sidebar row (brandbook 19; until 2026-12-21 the folder name saved on Escape and the other two ignored it). The detail views install an `NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown)` click-outside monitor only while editing.
 - The monitor hit-tests the click against the focused field via `window.firstResponder` so clicks inside the field don't immediately resign focus.
 
-Canonical implementation: `FolderDetailView.installClickOutsideMonitor()`. Mirror this rather than reinventing — `.background { Color.clear.onTapGesture {...} }` looks like it should work but is blocked by child interactive content.
+Canonical implementation: `FolderDetailView.installClickOutsideMonitor()`. Mirror this rather than reinventing: `.background { Color.clear.onTapGesture {...} }` looks like it should work but is blocked by child interactive content.
 
 ## Code signing certificate (one-time per Mac)
 
-The app uses a self-signed cert "Imperator Dev" — not ad-hoc — so macOS persists Accessibility (TCC) permissions across rebuilds and machine transfers. Create it once:
+The app uses a self-signed cert "Imperator Dev", not ad-hoc, so macOS persists Accessibility (TCC) permissions across rebuilds and machine transfers. Create it once:
 
 ```bash
 cat > /tmp/cert.conf <<'CONF'
@@ -273,11 +305,11 @@ To install on another Mac: import the `.p12`, unzip the built `.app` into `/Appl
 ## Conventions
 
 - All UI text, documentation, and commit messages in English. Swedish is fine in conversation but never ends up in committed content.
-- Never use bare `Color.accentColor` — always `AppColors.brand` (BrandBook 14.2). Same for inlined `Color(red: 0xa0/255, ...)`; route everything through the enum.
-- Symlinks, not Finder aliases — created via `FileManager.createSymbolicLink`.
-- `HSplitView`, not `NavigationSplitView` — needed for explicit toolbar control.
-- Darwin notifications, not URL schemes — the launcher must work when the main app is not running.
-- No new third-party libraries — SwiftUI + AppKit only.
+- Never use bare `Color.accentColor`: always `AppColors.brand` (BrandBook 14.2). Same for inlined `Color(red: 0xa0/255, ...)`; route everything through the enum.
+- Symlinks, not Finder aliases: created via `FileManager.createSymbolicLink`.
+- `HSplitView`, not `NavigationSplitView`: needed for explicit toolbar control.
+- Darwin notifications, not URL schemes: the launcher must work when the main app is not running.
+- No new third-party libraries: SwiftUI + AppKit only.
 
 ## Known limitations
 
@@ -290,13 +322,13 @@ To install on another Mac: import the `.p12`, unzip the built `.app` into `/Appl
 AppKit chooses a control's generation from the `sdk` field in `LC_BUILD_VERSION`, not from the
 running macOS. An old stamp means old-looking controls forever. This is an Xcode project, so the
 stamp follows the SDK Xcode builds against: Xcode 27.x gives `sdk 27.x` while `MACOSX_DEPLOYMENT_TARGET`
-keeps `minos 26.0`. Verify after any toolchain change:
+keeps `minos 27.3`. Verify after any toolchain change:
 
 ```bash
 otool -l "build/dd/Build/Products/Release/Imperator DockFolders.app/Contents/MacOS/Imperator DockFolders" | awk '/LC_BUILD_VERSION/,/^$/' | grep -E "minos|sdk"
 ```
 
-Expect `minos 26.0` and `sdk 27.x` (`27.2` with Xcode 27.2). If `sdk` equals `minos`, the build used an old toolchain.
+Expect `minos 27.3` and `sdk 27.3` with Xcode 27.3 (the installed app, 2026-12-21). An `sdk` below 27.3 means the build used an old toolchain.
 
 Toggle rules that follow from this (BrandBook 7.2):
 - `.toggleStyle(.switch)`, `.scaleEffect(0.55)`, `.tint(AppColors.brand)`, `.labelsHidden()`.
@@ -313,14 +345,14 @@ Toggle rules that follow from this (BrandBook 7.2):
 ## Release
 
 `origin` is GitHub: `git@github.com:goranimperator/imperator-dockfolders.git`. Releases are cut
-with the `imperator-release` skill — audit first, tag and publish last, never without Goran's
+with the `imperator-release` skill: audit first, tag and publish last, never without Goran's
 explicit word. Version lives in `MARKETING_VERSION` in `project.pbxproj`; `CURRENT_PROJECT_VERSION`
-is the commit count INCLUDING the release commit — `git rev-list --count HEAD` plus one, since
+is the commit count INCLUDING the release commit: `git rev-list --count HEAD` plus one, since
 that commit does not exist yet when the target stamps the number. `make release` does this;
 `RELEASE_BUILD_NUMBER` in the Makefile is the value, not `BUILD_NUMBER`.
 
 **Every release includes a README pass, before anything is tagged.** Not optional, not a
-nice-to-have — Goran has called this out explicitly. Walk the README section by section against
+nice-to-have: Goran has called this out explicitly. Walk the README section by section against
 what actually changed and verify each claim against the code: install steps, requirements,
 permissions (what is asked for AND the table of what is not), the Use bullets, build commands
 and build phases, the layout tree, third-party. Do the same for this file. Then report what was
@@ -333,31 +365,34 @@ Click-to-popup on the dev Mac:
 
 | Path | v1.0.0 | now |
 |---|---|---|
-| Warm, Accessibility granted (event-tap fast path) | ~150–170ms | **~12–19ms** |
-| Warm, no Accessibility (launcher path) | ~150–170ms | **101–105ms** |
-| Cold (first click after login) | 1242–1320ms, sometimes never | **375–386ms, deterministic** |
+| Warm, Accessibility granted (event-tap fast path) | ~150-170ms | **~12-19ms** |
+| Warm, no Accessibility (launcher path) | ~150-170ms | **101-105ms** |
+| Cold (first click after login) | 1242-1320ms, sometimes never | **375-386ms, deterministic** |
 
 Fast path: a listen-only CGEvent tap (`setupDockClickMonitor` in `DockFoldersApp.swift`) sees the
 mouse-up, `DockIconLocator.folderTile(at:matching:)` frame-matches it to a Dock tile (cached
-dock-frame gate keeps non-Dock clicks to one rect test), and the popup opens without waiting for
-LaunchServices. The launcher still spawns and its Darwin notification arrives ~100ms later; show()
-dedups it (visible same-folder popup < 1s old). Popup dismissal for outside clicks is fed
+dock-frame gate keeps non-Dock clicks to one rect test; on a miss near a screen's bottom or side
+edge the frame is read again, at most once a second, since the Dock moves, grows and hides without
+a restart), and the popup opens without waiting for
+LaunchServices. The launcher still spawns and its Darwin notification arrives ~100ms later;
+`isEcho(folderName:)` drops it (a visible popup of the same folder under 1s old) before any folder
+lookup or Accessibility call. Popup dismissal for outside clicks is fed
 mouse-downs by the same tap (NSEvent global monitors see neither own-app clicks nor synthetic
 events); clicks inside the panel are filtered by frame in `handleGlobalMouseDown`. The toggle
-guard in show() is a 0.35s window that is never consumed by the first echo — one physical click
+guard in show() is a 0.35s window that is never consumed by the first echo: one physical click
 can echo twice (tap + Darwin notification).
 
-NSEvent global monitors do NOT see CGEventPost-synthesized events — only a CGEvent tap does.
+NSEvent global monitors do NOT see CGEventPost-synthesized events: only a CGEvent tap does.
 Anything driving the app synthetically (tests) must go through the tap path.
 
 Launcher-path fixes, in order of impact:
-1. **Darwin-notification race** — the old launcher script polled `pgrep` (which sees the process
+1. **Darwin-notification race**: the old launcher script polled `pgrep` (which sees the process
    long before the Darwin listener is registered) and then posted a notification that was
    silently dropped. Fixed by `consumePendingHandoff()` at launch + the launcher never notifying
    on cold start.
-2. **Single-binary launcher** — bash + mousepos + pgrep + notifyutil (four spawns per click,
+2. **Single-binary launcher**: bash + mousepos + pgrep + notifyutil (four spawns per click,
    `notifyutil` alone ~100ms wall) replaced by one compiled helper doing everything in-process.
-3. **Prewarm + AX dedup** — `FolderPopupController.prewarm()` runs one SwiftUI layout pass and
+3. **Prewarm + AX dedup**: `FolderPopupController.prewarm()` runs one SwiftUI layout pass and
    parks a ready panel at launch (~30ms off the first click); the AX dock-icon lookup result is
    passed from `openFolderPopup` into `show()` instead of being queried twice.
 

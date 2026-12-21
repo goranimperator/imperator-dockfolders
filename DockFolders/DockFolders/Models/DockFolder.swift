@@ -15,7 +15,7 @@ struct DockFolder: Identifiable, Hashable {
     var gridConfig: GridConfig
 
     var url: URL {
-        DockFoldersPath.baseURL.appendingPathComponent(name)
+        DockFoldersPath.baseURL.appending(path: name, directoryHint: .checkFileSystem)
     }
 
     func hash(into hasher: inout Hasher) {

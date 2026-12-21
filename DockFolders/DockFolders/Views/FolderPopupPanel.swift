@@ -10,17 +10,18 @@ nonisolated struct PopupShape: Shape {
     static let brandCornerRadius: CGFloat = 16
 
     let cornerRadius: CGFloat
-    let arrowX: CGFloat
 
     func path(in rect: CGRect) -> Path {
         // Match macOS dock tooltip arrow style
         let arrowH: CGFloat = 5
         let arrowW: CGFloat = 12
         let body = CGRect(x: 0, y: 0, width: rect.width, height: rect.height - arrowH)
-        // A continuous corner bends in further than its radius, so the arrow
-        // is kept that much further from the ends of the bottom edge.
+        // The arrow is always at the centre: a panel clamped against a screen
+        // edge points beside its tile. A continuous corner bends in further
+        // than its radius, so the arrow is kept that much further from the
+        // ends of the bottom edge.
         let inset = cornerRadius * 1.3 + arrowW / 2
-        let tipX = min(max(arrowX, inset), rect.width - inset)
+        let tipX = min(max(rect.width / 2, inset), rect.width - inset)
 
         // Starts a point inside the body so the union leaves no seam, and is
         // widened by the same slope there, so the arrow still measures arrowW
@@ -67,6 +68,11 @@ enum PopupIconSize: String, CaseIterable, Identifiable {
 
     static let storageKey = "popupIconSize"
     static let `default` = PopupIconSize.s
+
+    /// The size chosen in Settings, for code outside a view.
+    static var current: PopupIconSize {
+        UserDefaults.standard.string(forKey: storageKey).flatMap(PopupIconSize.init(rawValue:)) ?? .default
+    }
 
     var id: String { rawValue }
 
@@ -154,6 +160,27 @@ class PopupPanel: NSPanel {
     override func scrollWheel(with event: NSEvent) {
         onScrollEvent?(event)
     }
+
+    /// The popup's panel, made the same way by `prewarm(folder:)` and `show`.
+    static func make() -> PopupPanel {
+        let p = PopupPanel(
+            contentRect: .zero,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        p.isFloatingPanel = true
+        p.level = level
+        p.backgroundColor = .clear
+        p.isOpaque = false
+        // No window shadow: it follows what is drawn into the window, the glass is
+        // not, so the shadow came out as a square-cornered rectangle around the
+        // rounded panel.
+        p.hasShadow = false
+        p.animationBehavior = .none
+        p.acceptsMouseMovedEvents = true
+        return p
+    }
 }
 
 @MainActor
@@ -168,8 +195,8 @@ class FolderPopupController {
     private var dismissTimer: Timer?
     private var currentFolderName: String?
     private var lastDismissedFolder: String?
-    private var lastDismissTime: Date?
-    private var lastShowTime: Date?
+    private var lastDismissTime: ContinuousClock.Instant?
+    private var lastShowTime: ContinuousClock.Instant?
     private var currentPanelWidth: CGFloat = 0
     /// The screen the popup opened on: the one holding the Dock icon that was
     /// clicked. Never `NSScreen.main`, which is the screen with the key window
@@ -179,6 +206,11 @@ class FolderPopupController {
     /// the pointer past the panel's side; the popup then stays open until the
     /// pointer has been back inside, instead of closing mid page turn.
     private var swipeKeepsOpen = false
+    /// The clicked folder's Dock tile, found once in show(). While the popup is
+    /// open only its frame is read, to follow it as the Dock magnifies.
+    private var trackedTile: AXUIElement?
+    private var lastTileRead: ContinuousClock.Instant?
+    private var trailingTileRead: Task<Void, Never>?
 
     private static func screen(containing point: NSPoint?) -> NSScreen? {
         guard let point else { return nil }
@@ -204,27 +236,14 @@ class FolderPopupController {
     func prewarm(folder: DockFolder) {
         guard panel == nil, cachedPanel == nil else { return }
 
-        let p = PopupPanel(
-            contentRect: .zero,
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-        p.isFloatingPanel = true
-        p.level = PopupPanel.level
-        p.backgroundColor = .clear
-        p.isOpaque = false
-        // No window shadow: it follows what is drawn into the window, the glass is
-        // not, so the shadow came out as a square-cornered rectangle around the
-        // rounded panel.
-        p.hasShadow = false
-        p.animationBehavior = .none
-        p.acceptsMouseMovedEvents = true
-
+        let p = PopupPanel.make()
+        let pages = FolderPopupView.pages(of: folder)
         let hostingView = NSHostingView(rootView: FolderPopupView(
             folder: folder,
-            onDismiss: {},
-            arrowX: 0
+            pages: pages,
+            labels: DockFoldersPath.loadLabels(in: folder.url),
+            scale: NSScreen.screens.first?.backingScaleFactor ?? 2,
+            pager: PopupPager(pageCount: pages.count)
         ))
         _ = hostingView.fittingSize
         p.contentView = hostingView
@@ -232,57 +251,39 @@ class FolderPopupController {
         cachedPanel = p
     }
 
+    /// Whether a request to open `folderName` is an echo of the click that just
+    /// opened or closed it. One Dock click reaches the app twice when the event
+    /// tap is active: from the tap at mouse-up (fast path) and ~100-200ms later
+    /// from the launcher's Darwin notification. Asked before anything looks the
+    /// folder or its Dock tile up, so an echo costs nothing.
+    func isEcho(folderName: String) -> Bool {
+        let now = ContinuousClock.now
+        // Toggle: the same folder was just dismissed (its Dock icon clicked
+        // again). A time window, never consumed by the first echo: 0.35s
+        // outlasts both echoes but not a deliberate re-click.
+        if lastDismissedFolder == folderName,
+           let dismissed = lastDismissTime, now - dismissed < .milliseconds(350) {
+            return true
+        }
+        // Dedup: the popup for this folder is already up and fresh.
+        if currentFolderName == folderName, panel?.isVisible == true,
+           let shown = lastShowTime, now - shown < .seconds(1) {
+            return true
+        }
+        return false
+    }
+
     /// `iconCenter` is the AX dock-icon position the caller already looked up;
     /// passing it avoids a second Accessibility round-trip here. `.some(nil)`
     /// means "caller checked, AX unavailable"; omitting it falls back to a
     /// local lookup for any future call sites that have not done one.
     func show(folder: DockFolder, mousePosition: NSPoint, iconCenter: NSPoint?? = nil) {
-        // Toggle: if same folder was just dismissed (dock icon clicked again),
-        // don't reopen. One physical click can echo here twice -- the in-app
-        // click monitor at mouse-up and the launcher's Darwin notification
-        // ~100-200ms later -- so the guard is a time window, never consumed by
-        // the first echo. 0.35s outlasts both echoes but not a deliberate
-        // re-click.
-        if let lastFolder = lastDismissedFolder,
-           let lastTime = lastDismissTime,
-           lastFolder == folder.name,
-           Date().timeIntervalSince(lastTime) < 0.35 {
-            return
-        }
-
-        // Dedup: a Dock click reaches us twice when the in-app click monitor is
-        // active -- once from the monitor (fast path) and ~100ms later from the
-        // launcher's Darwin notification. If the popup for this folder is
-        // already up and fresh, the second request is that echo; ignore it.
-        if let shownAt = lastShowTime,
-           currentFolderName == folder.name,
-           panel?.isVisible == true,
-           Date().timeIntervalSince(shownAt) < 1.0 {
-            return
-        }
+        guard !isEcho(folderName: folder.name) else { return }
 
         closePanel()
 
-        let panel: PopupPanel
-        if let cached = cachedPanel {
-            panel = cached
-            cachedPanel = nil
-        } else {
-            let p = PopupPanel(
-                contentRect: .zero,
-                styleMask: [.borderless, .nonactivatingPanel],
-                backing: .buffered,
-                defer: false
-            )
-            p.isFloatingPanel = true
-            p.level = PopupPanel.level
-            p.backgroundColor = .clear
-            p.isOpaque = false
-            p.hasShadow = false
-            p.animationBehavior = .none
-            p.acceptsMouseMovedEvents = true
-            panel = p
-        }
+        let panel = cachedPanel ?? PopupPanel.make()
+        cachedPanel = nil
 
         // Use AX icon position for initial placement (same as tracking)
         let resolvedIconCenter = iconCenter ?? DockIconLocator.shared.iconCenter(forLauncherNamed: folder.name)
@@ -303,32 +304,32 @@ class FolderPopupController {
             ?? NSScreen.screens[0]
         currentScreen = screen
 
-        // Create view with temporary arrowX, measure, then set correct arrowX
-        let popupView = FolderPopupView(
+        // One view per show, measured once. The arrow is drawn at the centre
+        // by PopupShape, so nothing in the view waits for the measured width.
+        let pages = FolderPopupView.pages(of: folder)
+        let pager = PopupPager(pageCount: pages.count)
+        pager.onSwipeStart = { [weak self] in self?.swipeKeepsOpen = true }
+        pager.onOpen = { [weak self] app in
+            NSWorkspace.shared.open(app.url)
+            self?.dismiss()
+        }
+        let iconSize = PopupIconSize.current
+        let hostingView = NSHostingView(rootView: FolderPopupView(
             folder: folder,
-            onDismiss: { self.dismiss() },
-            arrowX: 0
-        )
-        let hostingView = NSHostingView(rootView: popupView)
+            pages: pages,
+            labels: DockFoldersPath.loadLabels(in: folder.url),
+            scale: screen.backingScaleFactor,
+            pager: pager
+        ))
         let fittingSize = hostingView.fittingSize
         let panelWidth = ceil(fittingSize.width)
         let panelHeight = ceil(fittingSize.height)
-
-        // Arrow always centered — update view with correct arrowX and locked height
-        let arrowRelativeX = panelWidth / 2
-        hostingView.rootView = FolderPopupView(
-            folder: folder,
-            onDismiss: { self.dismiss() },
-            arrowX: arrowRelativeX,
-            fixedHeight: panelHeight,
-            onSwipeStart: { self.swipeKeepsOpen = true }
-        )
         panel.contentView = hostingView
 
         // Liquid Glass draws a faint shadow of its own that fills the whole
         // window rectangle, square corners and all. A layer mask cuts everything,
         // glass included, to the popup's own outline.
-        let outline = PopupShape(cornerRadius: PopupShape.brandCornerRadius, arrowX: arrowRelativeX)
+        let outline = PopupShape(cornerRadius: PopupShape.brandCornerRadius)
             .path(in: CGRect(x: 0, y: 0, width: panelWidth, height: panelHeight))
         let mask = CAShapeLayer()
         mask.path = outline.cgPath
@@ -361,28 +362,39 @@ class FolderPopupController {
         var swipe = PageSwipeAccumulator()
         panel.onScrollEvent = { event in
             switch swipe.direction(for: event) {
-            case -1: NotificationCenter.default.post(name: .popupPrevPage, object: nil)
-            case 1: NotificationCenter.default.post(name: .popupNextPage, object: nil)
+            case -1: pager.step(-1)
+            case 1: pager.step(1)
             default: break
             }
         }
 
         currentFolderName = folder.name
         currentPanelWidth = panelWidth
-        lastShowTime = Date()
+        lastShowTime = .now
         self.panel = panel
 
-        // Track mouse movement to follow dock icon position
-        mouseMoveMonitor = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] _ in
-            self?.updatePanelPosition()
-        }
+        // Bitmaps for the icons this popup could not draw from one yet: a new
+        // app, another size or another display. The next open draws them.
+        AppEntry.warmPopupIcons(for: folder.apps, points: iconSize.icon, scale: screen.backingScaleFactor)
 
-        // Timer-based dismiss: check mouse position every 200ms (reliable even when Dock captures events)
-        dismissTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                self?.checkMouseDismiss()
+        // Track mouse movement to follow dock icon position. Only a tile that
+        // was found can be followed.
+        if resolvedIconCenter != nil {
+            trackedTile = DockIconLocator.shared.tile(forFolderNamed: folder.name)
+        }
+        if trackedTile != nil {
+            mouseMoveMonitor = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] _ in
+                self?.pointerMoved()
             }
         }
+
+        // Timer-based dismiss: check mouse position every 200ms (reliable even when Dock captures events).
+        // A run-loop timer in the default mode, on the main run loop, so it fires on the main thread.
+        let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.checkMouseDismiss() }
+        }
+        RunLoop.main.add(timer, forMode: .default)
+        dismissTimer = timer
         keyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
             if event.keyCode == 53 { self?.dismiss() }
         }
@@ -392,10 +404,30 @@ class FolderPopupController {
         }
     }
 
+    /// Mouse moves come far faster than the screen redraws, so the tile is read
+    /// at most once a frame, and once more after the last move so the popup
+    /// ends where the tile does.
+    private func pointerMoved() {
+        let interval = Duration.seconds(currentScreen?.minimumRefreshInterval ?? 1.0 / 60)
+        let now = ContinuousClock.now
+        guard let last = lastTileRead, now - last < interval else {
+            updatePanelPosition()
+            return
+        }
+        guard trailingTileRead == nil else { return }
+        trailingTileRead = Task { [weak self] in
+            try? await Task.sleep(for: last + interval - now)
+            guard !Task.isCancelled, let self else { return }
+            trailingTileRead = nil
+            updatePanelPosition()
+        }
+    }
+
     private func updatePanelPosition() {
+        lastTileRead = .now
         guard let panel = panel,
-              let folderName = currentFolderName,
-              let iconCenter = DockIconLocator.shared.iconCenter(forLauncherNamed: folderName)
+              let tile = trackedTile,
+              let iconCenter = DockIconLocator.shared.center(of: tile)
         else { return }
 
         // Looked up per move, not cached: the Dock moves to whichever display
@@ -431,7 +463,7 @@ class FolderPopupController {
             if mouse.y >= screen.frame.origin.y { return }
         }
 
-        // Mouse is above the panel or far to the sides — dismiss
+        // Mouse is above the panel or far to the sides: dismiss
         dismiss()
     }
 
@@ -439,12 +471,11 @@ class FolderPopupController {
         guard let p = panel else { return }
 
         lastDismissedFolder = currentFolderName
-        lastDismissTime = Date()
+        lastDismissTime = .now
 
         p.orderOut(nil)
-        // Tearing the content down lets every cell's onDisappear run, which
-        // pops a pointing-hand cursor pushed by a cell the pointer was still on.
-        // show() builds a fresh hosting view each time anyway.
+        // Drops the view tree while the panel waits hidden, with the folder's
+        // icons and its pager. show() builds a fresh hosting view each time.
         p.contentView = nil
 
         cachedPanel = p
@@ -469,33 +500,132 @@ class FolderPopupController {
         if let m = keyMonitor { NSEvent.removeMonitor(m); keyMonitor = nil }
         if let m = localKeyMonitor { NSEvent.removeMonitor(m); localKeyMonitor = nil }
         dismissTimer?.invalidate(); dismissTimer = nil
+        trailingTileRead?.cancel(); trailingTileRead = nil
+        trackedTile = nil
+        lastTileRead = nil
     }
 }
 
-extension Notification.Name {
-    static let popupNextPage = Notification.Name("dockfolders.nextPage")
-    static let popupPrevPage = Notification.Name("dockfolders.prevPage")
+/// The popup's paging, kept out of the views that only draw. A drag event
+/// re-runs the page strip alone, the one view that reads `dragOffset`; a page
+/// turn re-runs the strip, the dots and, when it reaches a page not drawn yet,
+/// the pages, but no cell; a hover re-runs its own cell. With the hover and the
+/// offset on the popup's root, every hover change and every drag event rebuilt
+/// the whole popup: header, glass and every cell on every page.
+@Observable
+final class PopupPager {
+    let pageCount: Int
+    private(set) var currentPage = 0
+    /// Horizontal follow while a click-and-drag swipe is in progress.
+    private(set) var dragOffset: CGFloat = 0
+    /// The pages drawn so far: the first and the next, then every page a turn
+    /// reaches or passes, with its neighbours. The rest are laid out, so the
+    /// grid keeps the height of its tallest page, but not drawn. A jump by the
+    /// dots draws the pages it slides past, so they never pass by empty.
+    private(set) var drawnPages: ClosedRange<Int>
+
+    /// Set once a press has travelled far enough to be a swipe rather than a
+    /// click, so releasing it turns the page instead of launching an app.
+    @ObservationIgnored private(set) var isSwiping = false
+    /// True while a page animation is in flight. Hover is ignored during that
+    /// window: cells slide under a stationary pointer, so onHover fires
+    /// repeatedly mid-animation and its 0.12s curve then competes with the
+    /// 0.25s page animation for the same cell's position -- which slid a label
+    /// away from its own icon.
+    @ObservationIgnored private(set) var isPaging = false
+    /// Bumped by every page turn, so only the latest turn's timer clears
+    /// isPaging. A plain timer from an earlier turn cleared it mid-way through
+    /// a later one.
+    @ObservationIgnored private var pagingGeneration = 0
+    /// Clears the hover of the cell the pointer is on. A page turn or a swipe
+    /// calls it: the pointer can sit still while the cell under it slides away,
+    /// so onHover never fires and the highlight would stay stuck on an app that
+    /// is no longer on screen.
+    @ObservationIgnored var endHover: (() -> Void)?
+    @ObservationIgnored var onSwipeStart: () -> Void = {}
+    @ObservationIgnored var onOpen: (AppEntry) -> Void = { _ in }
+
+    /// How far a press travels before it stops being a click.
+    static let swipeSlop: CGFloat = 6
+    static let pageTurn = Animation.interactiveSpring(response: 0.35, dampingFraction: 0.86)
+
+    init(pageCount: Int) {
+        self.pageCount = pageCount
+        drawnPages = 0...min(1, max(pageCount - 1, 0))
+    }
+
+    /// One page back or forward, from the wheel or a trackpad swipe.
+    func step(_ delta: Int) {
+        let target = currentPage + delta
+        guard target >= 0, target < pageCount else { return }
+        turn(to: target)
+    }
+
+    /// Click and drag sideways, the way the pages move under a finger on a
+    /// phone. Ported from Imperator MenuBarFolders.
+    func dragChanged(_ value: DragGesture.Value) {
+        if !isSwiping && abs(value.translation.width) > Self.swipeSlop {
+            isSwiping = true
+            clearHover()
+            onSwipeStart()
+        }
+        guard isSwiping else { return }
+        dragOffset = PageSwipe.follow(value.translation.width, page: currentPage, pageCount: pageCount)
+    }
+
+    /// Ends a swipe and turns the page if it went far or fast enough. Returns
+    /// false when the press never became a swipe, so a cell can take it as a
+    /// click.
+    @discardableResult
+    func dragEnded(_ value: DragGesture.Value, pageWidth: CGFloat) -> Bool {
+        guard isSwiping else { return false }
+        isSwiping = false
+        turn(to: PageSwipe.target(from: currentPage, pageCount: pageCount, release: value, width: pageWidth))
+        return true
+    }
+
+    /// Every page turn, from a swipe, the wheel or a dot, uses the one spring
+    /// and holds hover off until that turn, and only that turn, has settled.
+    func turn(to index: Int) {
+        let target = min(max(index, 0), max(pageCount - 1, 0))
+        clearHover()
+        // Drawn before the turn starts and outside its animation, so the pages
+        // it slides past appear at once instead of fading in.
+        let low = max(min(drawnPages.lowerBound, target - 1), 0)
+        let high = min(max(drawnPages.upperBound, target + 1), max(pageCount - 1, 0))
+        if low != drawnPages.lowerBound || high != drawnPages.upperBound {
+            drawnPages = low...high
+        }
+        isPaging = true
+        pagingGeneration += 1
+        let generation = pagingGeneration
+        withAnimation(Self.pageTurn) {
+            currentPage = target
+            dragOffset = 0
+        }
+        Task {
+            try? await Task.sleep(for: .milliseconds(400))
+            if pagingGeneration == generation { isPaging = false }
+        }
+    }
+
+    private func clearHover() {
+        endHover?()
+        endHover = nil
+    }
 }
 
 struct FolderPopupView: View {
     let folder: DockFolder
-    let onDismiss: () -> Void
-    let arrowX: CGFloat
-    var fixedHeight: CGFloat = 0
-    var onSwipeStart: () -> Void = {}
+    /// The folder's apps cut into pages, once per popup.
+    let pages: [[AppEntry]]
     /// Read once per popup. As a computed property it was decoded from disk
     /// for every cell on every render, and a drag renders once per event.
-    private let labels: [String: String]
-
-    init(folder: DockFolder, onDismiss: @escaping () -> Void, arrowX: CGFloat,
-         fixedHeight: CGFloat = 0, onSwipeStart: @escaping () -> Void = {}) {
-        self.folder = folder
-        self.onDismiss = onDismiss
-        self.arrowX = arrowX
-        self.fixedHeight = fixedHeight
-        self.onSwipeStart = onSwipeStart
-        self.labels = DockFoldersPath.loadLabels(in: folder.url)
-    }
+    let labels: [String: String]
+    /// The backing scale of the display the popup opens on, which picks the
+    /// icon bitmaps.
+    let scale: CGFloat
+    let pager: PopupPager
 
     @AppStorage("cutAppNames") private var cutAppNames: Bool = false
     @AppStorage(PopupBackground.storageKey) private var backgroundRaw: String = PopupBackground.default.rawValue
@@ -512,33 +642,15 @@ struct FolderPopupView: View {
     @AppStorage(PopupIconSize.storageKey) private var iconSizeRaw: String = PopupIconSize.default.rawValue
 
     private var iconSize: PopupIconSize { PopupIconSize(rawValue: iconSizeRaw) ?? .default }
-    @State private var currentPage = 0
-    @State private var hoveredApp: String?
-    /// True while a page animation is in flight. Hover is ignored during that
-    /// window: cells slide under a stationary pointer, so onHover fires
-    /// repeatedly mid-animation and its 0.12s curve then competes with the
-    /// 0.25s page animation for the same cell's position -- which slid a label
-    /// away from its own icon.
-    @State private var isPaging = false
-    /// Horizontal follow while a click-and-drag swipe is in progress.
-    @State private var pageDragOffset: CGFloat = 0
-    @State private var isSwiping = false
-    /// Bumped by every page turn, so only the latest turn's timer clears
-    /// isPaging. A plain timer from an earlier turn cleared it mid-way through
-    /// a later one.
-    @State private var pagingGeneration = 0
 
-    private static let space = "popupPages"
+    static let space = "popupPages"
     /// The grid area is this much wider and taller than the cells need, split
     /// evenly around them: the cells keep their size and spacing.
     private static let gridExtra: CGFloat = 4
     /// Space between two cells in a row. `pageWidth` counts it too.
-    private static let columnSpacing: CGFloat = 4
-    /// How far a press travels before it stops being a click.
-    private static let swipeSlop: CGFloat = 6
-    private static let pageTurn = Animation.interactiveSpring(response: 0.35, dampingFraction: 0.86)
+    static let columnSpacing: CGFloat = 4
 
-    private var pages: [[AppEntry]] {
+    static func pages(of folder: DockFolder) -> [[AppEntry]] {
         guard !folder.apps.isEmpty else { return [] }
         let perPage = folder.gridConfig.itemsPerPage
         return stride(from: 0, to: folder.apps.count, by: perPage).map { start in
@@ -546,28 +658,40 @@ struct FolderPopupView: View {
         }
     }
 
-    /// Every cell is a fixed width (see appCell) and every page is padded out
-    /// to itemsPerPage, so a page's width is known without measuring. The
+    /// Every cell is a fixed width (see PopupAppCell) and every page is padded
+    /// out to itemsPerPage, so a page's width is known without measuring. The
     /// carousel needs it to offset by exactly one page.
     private var pageWidth: CGFloat {
         let cols = CGFloat(max(folder.gridConfig.columns, 1))
         return cols * iconSize.cellWidth + (cols - 1) * Self.columnSpacing + Self.gridExtra
     }
 
-    /// Guards against a stale page index after apps are removed from the folder,
-    /// which would index past the end of `pages`.
-    private var safePage: Int {
-        min(max(currentPage, 0), max(pages.count - 1, 0))
+    /// What each cell shows. Cell width is always uniform. Only the line count
+    /// changes: cut mode + auto name → 1 line truncated; otherwise 2 lines.
+    private var cellPages: [[PopupCell]] {
+        pages.map { apps in
+            apps.map { app in
+                let customLabel = labels[app.localURL.lastPathComponent]
+                return PopupCell(app: app, name: customLabel ?? app.name,
+                                 lineLimit: (cutAppNames && customLabel == nil) ? 1 : 2)
+            }
+        }
     }
 
     var body: some View {
+        let cells = cellPages
+        let size = iconSize
+        let width = pageWidth
+        let columns = max(folder.gridConfig.columns, 1)
+        let rows = Int(ceil(Double(folder.gridConfig.itemsPerPage) / Double(columns)))
+
         VStack(spacing: 0) {
             Text(folder.name)
-                .font(.system(size: iconSize.headerFont, weight: .regular))
+                .font(.system(size: size.headerFont, weight: .regular))
                 .foregroundStyle(.white.opacity(0.85))
-                .padding(.bottom, iconSize.headerGap)
+                .padding(.bottom, size.headerGap)
 
-            if pages.isEmpty {
+            if cells.isEmpty {
                 VStack(spacing: 8) {
                     Image(systemName: "app.dashed")
                         .font(.system(size: 32))
@@ -598,52 +722,51 @@ struct FolderPopupView: View {
                     // Empty space swipes too, not only the icons.
                     Color.clear
                         .contentShape(Rectangle())
-                        .gesture(swipeGesture())
+                        .gesture(
+                            DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.space))
+                                .onChanged { pager.dragChanged($0) }
+                                .onEnded { pager.dragEnded($0, pageWidth: width) }
+                        )
 
-                    HStack(alignment: .top, spacing: 0) {
-                        ForEach(0..<pages.count, id: \.self) { index in
-                            gridPage(pages[index])
-                                .frame(width: pageWidth, alignment: .top)
+                    PageStrip(pager: pager, pageWidth: width) {
+                        HStack(alignment: .top, spacing: 0) {
+                            ForEach(cells.indices, id: \.self) { index in
+                                PopupPage(pageIndex: index, cells: cells[index], columns: columns, rows: rows,
+                                          size: size, scale: scale, pageWidth: width, pager: pager)
+                                    .frame(width: width, alignment: .top)
+                            }
                         }
                     }
-                    .offset(x: -CGFloat(safePage) * pageWidth + pageDragOffset)
                 }
                 // Swipe translations are measured here, in a space that does
                 // not move. Measured in a cell's own space they came back less
                 // the offset the swipe itself had applied, so a drag started on
                 // an icon followed at half speed and snapped back.
-                .coordinateSpace(name: Self.space)
-                .frame(width: pageWidth, alignment: .leading)
+                .coordinateSpace(.named(Self.space))
+                .frame(width: width, alignment: .leading)
                 .clipped()
                 // .clipped() clips drawing, not hit testing: without this the
                 // neighbouring page's cells under the side padding launched.
                 .contentShape(Rectangle())
                 .padding(.vertical, Self.gridExtra / 2)
 
-                if pages.count > 1 {
+                if cells.count > 1 {
                     Spacer().frame(height: 20)
                 }
             }
         }
         .padding(16)
-        .frame(height: fixedHeight > 0 ? fixedHeight : nil, alignment: .top)
+        // Fills the panel, which is sized to this view as measured, from the
+        // top, so the dots stay at the bottom edge.
+        .frame(maxHeight: .infinity, alignment: .top)
         .overlay(alignment: .bottom) {
-            if pages.count > 1 {
-                HStack(spacing: 9) {
-                    ForEach(0..<pages.count, id: \.self) { index in
-                        Circle()
-                            .fill(index == safePage ? Color.white.opacity(0.9) : Color.white.opacity(0.25))
-                            .frame(width: 7, height: 7)
-                            .contentShape(Rectangle())
-                            .cursor(.pointingHand)
-                            .onTapGesture { goToPage(index) }
-                    }
-                }
-                .padding(.bottom, 18)
+            if cells.count > 1 {
+                PageDots(pager: pager)
+                    .padding(.bottom, 18)
             }
         }
         .background {
-            let shape = PopupShape(cornerRadius: PopupShape.brandCornerRadius, arrowX: arrowX)
+            let shape = PopupShape(cornerRadius: PopupShape.brandCornerRadius)
             // Glass is the clear lens, tinted by the system's Liquid Glass slider, Frost the regular
             // (frosted) glass, Dark frost Frost over a dark fill. The fill is
             // drawn by SwiftUI inside the shape; a glass `.tint` is not used for
@@ -663,140 +786,153 @@ struct FolderPopupView: View {
                 }
         }
         .clipped()
-        .onReceive(NotificationCenter.default.publisher(for: .popupNextPage)) { _ in
-            if safePage < pages.count - 1 { goToPage(safePage + 1) }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .popupPrevPage)) { _ in
-            if safePage > 0 { goToPage(safePage - 1) }
-        }
+    }
+}
+
+/// What one cell shows: the app, and the name and line count worked out from
+/// the folder's labels and the Cut app names setting.
+private struct PopupCell {
+    let app: AppEntry
+    let name: String
+    let lineLimit: Int
+}
+
+/// Every page side by side, slid sideways to the current one. The only view
+/// that reads the page and the drag offset, so a drag event redraws the strip's
+/// position and nothing inside it.
+private struct PageStrip<Content: View>: View {
+    let pager: PopupPager
+    let pageWidth: CGFloat
+    let content: Content
+
+    init(pager: PopupPager, pageWidth: CGFloat, @ViewBuilder content: () -> Content) {
+        self.pager = pager
+        self.pageWidth = pageWidth
+        self.content = content()
     }
 
-    /// Click and drag sideways, the way the pages move under a finger on a
-    /// phone. Ported from Imperator MenuBarFolders.
-    private func swipeGesture() -> some Gesture {
-        DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.space))
-            .onChanged { value in followSwipe(value) }
-            .onEnded { value in
-                if isSwiping { endSwipe(value) }
-            }
+    var body: some View {
+        content
+            .offset(x: -CGFloat(pager.currentPage) * pageWidth + pager.dragOffset)
     }
+}
 
-    private func followSwipe(_ value: DragGesture.Value) {
-        if !isSwiping && abs(value.translation.width) > Self.swipeSlop {
-            isSwiping = true
-            hoveredApp = nil
-            onSwipeStart()
-        }
-        guard isSwiping else { return }
-        pageDragOffset = PageSwipe.follow(value.translation.width, page: safePage, pageCount: pages.count)
-    }
+/// One page of the grid. A page the pager has not drawn yet keeps its layout
+/// but is not drawn and takes no clicks.
+private struct PopupPage: View {
+    let pageIndex: Int
+    let cells: [PopupCell]
+    let columns: Int
+    let rows: Int
+    let size: PopupIconSize
+    let scale: CGFloat
+    let pageWidth: CGFloat
+    let pager: PopupPager
 
-    private func endSwipe(_ value: DragGesture.Value) {
-        isSwiping = false
-        turnPage(to: PageSwipe.target(from: safePage, pageCount: pages.count, release: value, width: pageWidth))
-    }
-
-    private func goToPage(_ index: Int) {
-        // Drop hover state: the pointer can sit still while the cell under it
-        // slides away, so onHover never fires and the highlight would stay stuck
-        // on an app that is no longer on screen.
-        hoveredApp = nil
-        turnPage(to: index)
-    }
-
-    /// Every page turn, from a swipe, the wheel or a dot, uses the one spring
-    /// and holds hover off until that turn, and only that turn, has settled.
-    private func turnPage(to index: Int) {
-        isPaging = true
-        pagingGeneration += 1
-        let generation = pagingGeneration
-        withAnimation(Self.pageTurn) {
-            currentPage = min(max(index, 0), max(pages.count - 1, 0))
-            pageDragOffset = 0
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-            if pagingGeneration == generation { isPaging = false }
-        }
-    }
-
-    private func gridPage(_ apps: [AppEntry]) -> some View {
-        let cols = folder.gridConfig.columns
-        let rows = Int(ceil(Double(folder.gridConfig.itemsPerPage) / Double(cols)))
-
-        return VStack(spacing: 0) {
+    var body: some View {
+        let isDrawn = pager.drawnPages.contains(pageIndex)
+        VStack(spacing: 0) {
             ForEach(0..<rows, id: \.self) { row in
-                HStack(alignment: .top, spacing: Self.columnSpacing) {
-                    ForEach(0..<cols, id: \.self) { col in
-                        let index = row * cols + col
-                        if index < apps.count {
+                HStack(alignment: .top, spacing: FolderPopupView.columnSpacing) {
+                    ForEach(0..<columns, id: \.self) { col in
+                        let index = row * columns + col
+                        if index < cells.count {
                             // Identity must follow the app, not the grid slot.
                             // With only positional identity SwiftUI reuses a cell
                             // for a different app mid-animation and drags the old
                             // text layer along, which is what rendered labels as
                             // overlapping glyph soup during a fast swipe.
-                            appCell(apps[index])
-                                .id(apps[index].id)
+                            PopupAppCell(cell: cells[index], size: size, scale: scale,
+                                         pageWidth: pageWidth, pager: pager)
+                                .id(cells[index].app.id)
                         } else {
-                            Color.clear.frame(width: iconSize.cellWidth).frame(maxHeight: .infinity)
+                            Color.clear.frame(width: size.cellWidth).frame(maxHeight: .infinity)
                         }
                     }
                 }
                 .fixedSize(horizontal: false, vertical: true)
             }
         }
+        .opacity(isDrawn ? 1 : 0)
+        .allowsHitTesting(isDrawn)
     }
+}
 
-    private func appCell(_ app: AppEntry) -> some View {
-        let isHovered = hoveredApp == app.id
-        let customLabel = labels[app.localURL.lastPathComponent]
-        let displayName = customLabel ?? app.name
-        // Cell width is always uniform. Only the line count changes:
-        // cut mode + auto name → 1 line truncated; otherwise 2 lines.
-        let textLines = (cutAppNames && customLabel == nil) ? 1 : 2
+/// One app in the popup. Its hover is its own state, so the pointer entering or
+/// leaving it redraws this cell alone.
+private struct PopupAppCell: View {
+    let cell: PopupCell
+    let size: PopupIconSize
+    let scale: CGFloat
+    let pageWidth: CGFloat
+    let pager: PopupPager
 
-        return VStack(spacing: 0) {
-            Image(nsImage: app.icon)
+    @State private var isHovered = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // The bitmap made for this size and display once it is ready, the
+            // workspace icon until then: the same picture either way.
+            Image(nsImage: AppEntry.popupIcon(for: cell.app, points: size.icon, scale: scale)
+                  ?? cell.app.icon)
                 .resizable()
                 .aspectRatio(contentMode: .fit)
-                .frame(width: iconSize.icon, height: iconSize.icon)
+                .frame(width: size.icon, height: size.icon)
                 .shadow(color: .black.opacity(0.25), radius: 3, y: 1.5)
                 .scaleEffect(isHovered ? 1.06 : 1.0)
                 .animation(.easeOut(duration: 0.12), value: isHovered)
 
-            Text(displayName)
-                .font(.system(size: iconSize.labelFont))
-                .lineLimit(textLines)
+            Text(cell.name)
+                .font(.system(size: size.labelFont))
+                .lineLimit(cell.lineLimit)
                 .truncationMode(.tail)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.white.opacity(isHovered ? 1.0 : 0.9))
                 .animation(.easeOut(duration: 0.12), value: isHovered)
-                .frame(maxWidth: iconSize.labelWidth)
+                .frame(maxWidth: size.labelWidth)
         }
         .padding(.vertical, 6)
-        .frame(width: iconSize.cellWidth)
+        .frame(width: size.cellWidth)
         .frame(maxHeight: .infinity, alignment: .top)
         .contentShape(Rectangle())
         .onHover { hovering in
-            guard !isPaging, !isSwiping else { return }
-            hoveredApp = hovering ? app.id : nil
+            // Read here, not in body, so a turn or a swipe redraws no cell.
+            guard !pager.isPaging, !pager.isSwiping else { return }
+            isHovered = hovering
+            if hovering { pager.endHover = { isHovered = false } }
         }
-        .cursor(.pointingHand)
         // Not a tap gesture: the same press decides whether it was a click or
         // a swipe. A press that never travels launches the app; one that
         // travels turns the page, and releasing it never launches the app it
         // started on.
         .gesture(
-            DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.space))
-                .onChanged { value in followSwipe(value) }
+            DragGesture(minimumDistance: 0, coordinateSpace: .named(FolderPopupView.space))
+                .onChanged { pager.dragChanged($0) }
                 .onEnded { value in
-                    if isSwiping {
-                        endSwipe(value)
-                    } else if abs(value.translation.width) <= Self.swipeSlop,
-                              abs(value.translation.height) <= Self.swipeSlop {
-                        NSWorkspace.shared.open(app.url)
-                        onDismiss()
+                    if pager.dragEnded(value, pageWidth: pageWidth) { return }
+                    if abs(value.translation.width) <= PopupPager.swipeSlop,
+                       abs(value.translation.height) <= PopupPager.swipeSlop {
+                        pager.onOpen(cell.app)
                     }
                 }
         )
+    }
+}
+
+/// The page dots under the grid. Reads the current page, so a turn redraws the
+/// dots and not the popup around them.
+private struct PageDots: View {
+    let pager: PopupPager
+
+    var body: some View {
+        HStack(spacing: 9) {
+            ForEach(0..<pager.pageCount, id: \.self) { index in
+                Circle()
+                    .fill(index == pager.currentPage ? Color.white.opacity(0.9) : Color.white.opacity(0.25))
+                    .frame(width: 7, height: 7)
+                    .contentShape(Rectangle())
+                    .onTapGesture { pager.turn(to: index) }
+            }
+        }
     }
 }

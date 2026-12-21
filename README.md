@@ -24,9 +24,7 @@ what is inside, and opens a keyboard-dismissable popup anchored to the Dock icon
 
 ## Requirements
 
-Requires macOS 26 or later, Apple silicon. The popup uses Liquid Glass, which older versions do
-not have. Built against the macOS 27 SDK and tested on macOS 27 only: macOS 26 is expected to
-work but has not been verified.
+Requires macOS 27.3 or later, on Apple silicon. Built and tested on macOS 27.3.
 
 Install at your own risk. The app is not notarized and carries no Apple Developer signature, so
 macOS cannot vouch for it. It is provided as is, with no warranty, under the MIT license.
@@ -140,13 +138,15 @@ Outside of that, the app writes to exactly two places:
 
 ### Login item: only if you turn it on
 
-**Settings → General → Open at login** registers the app with `SMAppService`. It shows up in
+**Settings → General → Open at Login** registers the app with `SMAppService`. It shows up in
 System Settings → General → Login Items like any other, and the toggle removes it. Off by
 default.
 
 ## Use
 
 - **Open at Login** is in **Settings** and drives an `SMAppService` registration.
+- **Settings → General → Default folder** picks the folder the main window opens on; **None**
+  opens it on no folder. A renamed folder stays the default, and a deleted one clears it.
 - **Settings → General → Show main window on launch** (on by default) opens the main window when the app starts. With it off the app starts in the background and only the Dock folders show.
 - **Settings → Folder panel → Icon sizes** sets the size of the icons in the popup: XS (40pt), S (52pt, the default), M (64pt, the size the popup had before this setting), L (76pt) or XL (88pt). Names scale with them, and the popup grows or shrinks to fit. It applies the next time the popup opens.
 - **Settings → Folder panel → Background** sets what the popup is made of: **Glass** (clear Liquid Glass, tinted darker as you move the Liquid Glass slider in System Settings → Appearance toward tinted), **Frost** (frosted glass) or **Dark frost** (frosted glass over a dark fill, the default). The popup answers two private AppKit questions so the glass keeps its lens look while the app is in the background; if a macOS update stops AppKit asking, the glass looks frosted instead and nothing else breaks.
@@ -155,13 +155,16 @@ default.
   the scan off, or switch off one drive at a time, in **Settings → External Drives**. **Choose
   Apps** in the picker opens a file dialog and reaches an app anywhere, however deep and on any
   volume.
-- **Double-click** a folder name or an app label to rename it. Custom labels are yours and stay
-  put; the underlying app is untouched.
+- **Double-click** a folder name or an app label to rename it. Return or a click elsewhere saves
+  the new name, and Escape keeps the old one. Custom labels are yours and stay put; the underlying
+  app is untouched.
 - **Arrange** apps the way you would on an iPhone: hold an app (or click **Arrange**) and the
   icons start to wiggle. Drag one and the others move out of its way; hold it at a side edge to
   turn the page. The minus badge at an icon's top left removes it. **Done**, Escape or a click on empty space stops
   arranging, and the folder's Dock icon is redrawn once, then.
-- **Drag** folders in the sidebar to reorder them. The selected folder shows its delete button.
+- **Drag** folders in the sidebar to reorder them. Each row has a Dock icon and a delete button.
+  Click the Dock icon to add the folder to the Dock or remove it; it is struck through while the
+  folder is not in the Dock.
 - **Grid** controls set the columns (2, 3, 4 or 5) and the apps per page (4, 6, 8, 9, 12, 16 or 20;
   20 fills four columns by five rows). More apps than fit means pages.
 - **Options**, under Add Folder in the sidebar, holds three switches that apply to every
@@ -192,13 +195,13 @@ setup cannot build this.
 AppKit picks which generation of a control to draw from the SDK recorded in the binary's
 `LC_BUILD_VERSION`, not from the macOS it runs on. A binary stamped with an old SDK draws
 old-looking switches forever. Building with Xcode 27 stamps `sdk 27.x` while `minos` stays at
-the deployment target (26.0), so the app gets current controls:
+the deployment target (27.3), so the app gets current controls:
 
 ```bash
 otool -l "/Applications/Imperator DockFolders.app/Contents/MacOS/Imperator DockFolders" | awk '/LC_BUILD_VERSION/,/^$/' | grep -E "minos|sdk"
 ```
 
-That must report `minos 26.0` and `sdk 27.x`. If `sdk` equals `minos`, the build used an old
+That must report `minos 27.3` and `sdk 27.3`. An `sdk` below 27.3 means the build used an old
 toolchain and every control in the app is a generation behind.
 
 ```bash
@@ -248,11 +251,10 @@ DockFolders/DockFolders/
     FolderDetailView.swift  folder editor: app grid, arranging, inline rename
     AppPickerView.swift     picker for adding installed apps
     SettingsView.swift      Settings window
-    HoverButton.swift       shared hover button (BrandBook)
     PillIconButton.swift    shared pill icon button (BrandBook)
     ViewExtensions.swift    shared view helpers (BrandBook)
     DragGrip.swift          the drag-to-reorder grip on sidebar rows
-    FolderGlyph.swift       the folder outline drawn on sidebar rows
+    DropLanding.swift       a dropped item glides into its slot (BrandBook 7.18)
   Resources/                AppIcon.icns, asset catalog
 MouseLocation/main.swift    the launcher helper source
 ```
@@ -294,8 +296,6 @@ zip. `verify` unpacks the zip and checks the app inside it, which is the one peo
   and the app can never ship on the Mac App Store.
 - Apple silicon only. The build produces a host-arch binary; a universal build needs
   `ARCHS="arm64 x86_64"`.
-- Built against the macOS 27 SDK and tested on macOS 27 only. macOS 26 is expected to work but
-  unverified. Earlier versions are not supported.
 - The Dock's icon cache occasionally needs a manual `killall Dock` to pick up a changed folder
   icon.
 - Folders live at a fixed path, `~/Library/Application Support/DockFolders/`. It is not

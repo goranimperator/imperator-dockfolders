@@ -18,7 +18,7 @@ dist/
 .claude/settings.local.json
 .claude/coding-behavior.md
 
-# Scratch layout diagrams from the popup work — dev-only, not part of the app.
+# Scratch layout diagrams from the popup work: dev-only, not part of the app.
 cell-diagram.html
 padding-diagram.html
 sf-symbols-preview.html

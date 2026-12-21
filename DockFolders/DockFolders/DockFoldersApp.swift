@@ -6,68 +6,70 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let store = FolderStore()
     private var mainWindow: NSWindow?
 
-    nonisolated func applicationWillFinishLaunching(_ notification: Notification) {
+    // AppKit calls these on the main actor. The launch methods do their work
+    // before they return, so the will-finish work is done before the
+    // did-finish work.
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
         // BrandBook 14.1 / 14.2 / 15.2: force dark mode, override system accent,
         // and set the process name before any window appears.
-        Task { @MainActor in
-            NSApp.appearance = NSAppearance(named: .darkAqua)
-            UserDefaults.standard.set(0, forKey: "AppleAccentColor")
-            ProcessInfo.processInfo.setValue("Imperator DockFolders", forKey: "processName")
-        }
+        NSApp.appearance = NSAppearance(named: .darkAqua)
+        UserDefaults.standard.set(0, forKey: "AppleAccentColor")
+        ProcessInfo.processInfo.processName = "Imperator DockFolders"
     }
 
-    nonisolated func applicationDidFinishLaunching(_ notification: Notification) {
-        Task { @MainActor in
-            setupDarwinListener()
-            consumePendingHandoff()
-            UpdateChecker.shared.start()
-            // Warm SwiftUI layout, panel and material once so the first real
-            // popup skips its one-time setup cost. Largest folder = worst-case
-            // layout warmed.
-            if let folder = store.folders.max(by: { $0.apps.count < $1.apps.count }) {
-                FolderPopupController.shared.prewarm(folder: folder)
-            }
-            setupWakeListener()
-            DockIconLocator.shared.requestAccessIfNeeded()
-            setupDockClickMonitor()
-            Task.detached(priority: .utility) {
-                LauncherGenerator.ensureMouseposHelper()
-                // Only bundles whose helper is stale get rewritten; a Dock
-                // restart re-harvests their tile icons (regeneration invalidates
-                // the Dock's icon cache, which otherwise shows a white tile).
-                if LauncherGenerator.updateAllLaunchersIfNeeded() {
-                    await DockController.shared.refreshDock()
-                }
-            }
-            let showWindow = UserDefaults.standard.object(forKey: "showMainWindow") as? Bool ?? true
-            if showWindow && !CommandLine.arguments.contains("--background") {
-                showMainWindow()
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        setupDarwinListener()
+        consumePendingHandoff()
+        UpdateChecker.shared.start()
+        // Warm SwiftUI layout, panel and material once so the first real
+        // popup skips its one-time setup cost. Largest folder = worst-case
+        // layout warmed.
+        if let folder = store.folders.max(by: { $0.apps.count < $1.apps.count }) {
+            FolderPopupController.shared.prewarm(folder: folder)
+        }
+        // Every popup icon's bitmap, off the main thread, for each display's
+        // scale, so even the first popup draws no workspace icon.
+        let apps = store.folders.flatMap(\.apps)
+        for scale in Set(NSScreen.screens.map(\.backingScaleFactor)) {
+            AppEntry.warmPopupIcons(for: apps, points: PopupIconSize.current.icon, scale: scale)
+        }
+        setupWakeListener()
+        DockIconLocator.shared.requestAccessIfNeeded()
+        setupDockClickMonitor()
+        Task(priority: .utility) {
+            // Only bundles whose helper is stale get rewritten; a Dock
+            // restart re-harvests their tile icons (regeneration invalidates
+            // the Dock's icon cache, which otherwise shows a white tile).
+            if await LauncherGenerator.maintainLaunchers() {
+                await DockController.shared.refreshDock()
             }
         }
-    }
-
-    nonisolated func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        Task { @MainActor in
+        let showWindow = UserDefaults.standard.object(forKey: "showMainWindow") as? Bool ?? true
+        if showWindow && !CommandLine.arguments.contains("--background") {
             showMainWindow()
         }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        // After AppKit's own reopen handling, the order this has always had:
+        // AppKit can restore a minimized window there, and showMainWindow()
+        // gives a window that is not visible a new hosting view.
+        Task { showMainWindow() }
         return true
     }
 
-    nonisolated func windowWillClose(_ notification: Notification) {
-        Task { @MainActor in
-            mainWindow = nil
-        }
+    func windowWillClose(_ notification: Notification) {
+        mainWindow = nil
     }
 
-    nonisolated func application(_ application: NSApplication, open urls: [URL]) {
-        Task { @MainActor in
-            for url in urls {
-                guard url.scheme == "dockfolders", url.host == "open" else { continue }
-                let name = url.pathComponents.dropFirst().joined(separator: "/")
-                    .removingPercentEncoding ?? ""
-                guard !name.isEmpty else { continue }
-                openFolderPopup(named: name)
-            }
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls {
+            guard url.scheme == "dockfolders", url.host(percentEncoded: false) == "open" else { continue }
+            let name = url.pathComponents.dropFirst().joined(separator: "/")
+                .removingPercentEncoding ?? ""
+            guard !name.isEmpty else { continue }
+            openFolderPopup(named: name)
         }
     }
 
@@ -80,7 +82,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         let contentView = ContentView()
             .environment(store)
-            .frame(minWidth: 600, minHeight: 400)
 
         let window = mainWindow ?? {
             let w = NSWindow(
@@ -95,7 +96,17 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }()
         window.contentView = NSHostingView(rootView: contentView)
         window.title = "Imperator DockFolders"
+        // The window never gets smaller than ContentView's own minimum, so the sidebar
+        // and the detail pane cannot be squeezed and clipped. Set on the window, and
+        // applied to a frame restored from an earlier, smaller session too.
+        let minimum = ContentView.minimumSize
+        window.contentMinSize = minimum
         window.setFrameAutosaveName("MainWindow")
+        let current = window.contentLayoutRect.size
+        if current.width < minimum.width || current.height < minimum.height {
+            window.setContentSize(NSSize(width: max(current.width, minimum.width),
+                                         height: max(current.height, minimum.height)))
+        }
         if mainWindow == nil { window.center() }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
@@ -112,9 +123,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             { _, observer, _, _, _ in
                 guard let ptr = observer else { return }
                 let delegate = Unmanaged<AppDelegate>.fromOpaque(ptr).takeUnretainedValue()
-                Task { @MainActor in
-                    delegate.handleDarwinNotification()
-                }
+                // The Darwin center calls back on the main thread, whichever
+                // thread or process posted.
+                MainActor.assumeIsolated { delegate.handleDarwinNotification() }
             },
             "com.dockfolders.open" as CFString,
             nil,
@@ -137,17 +148,19 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             (1 << CGEventType.leftMouseDown.rawValue) |
             (1 << CGEventType.rightMouseDown.rawValue)
         )
+        // The tap's run loop source is on the main run loop (below), so the
+        // callback runs on the main thread.
         let callback: CGEventTapCallBack = { _, type, event, refcon in
             if let refcon {
                 let delegate = Unmanaged<AppDelegate>.fromOpaque(refcon).takeUnretainedValue()
                 switch type {
                 case .leftMouseUp:
                     let location = event.location
-                    Task { @MainActor in delegate.handleDockClick(topLeft: location) }
+                    MainActor.assumeIsolated { delegate.handleDockClick(topLeft: location) }
                 case .leftMouseDown, .rightMouseDown:
                     let location = event.location
                     let isLeft = type == .leftMouseDown
-                    Task { @MainActor in
+                    MainActor.assumeIsolated {
                         if isLeft { delegate.lastLeftMouseDown = location }
                         let screenH = NSScreen.screens.first?.frame.height ?? 0
                         FolderPopupController.shared.handleGlobalMouseDown(
@@ -155,7 +168,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                         )
                     }
                 case .tapDisabledByTimeout, .tapDisabledByUserInput:
-                    Task { @MainActor in delegate.reenableClickTap() }
+                    MainActor.assumeIsolated { delegate.reenableClickTap() }
                 default:
                     break
                 }
@@ -197,14 +210,15 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         openFolderPopup(named: tile.name, knownIconCenter: tile.center)
     }
 
+    /// Holds the wake observer for the app's lifetime: an observation ends
+    /// when its token is released.
+    private var wakeObservation: NotificationCenter.ObservationToken?
+
     private func setupWakeListener() {
-        NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didWakeNotification,
-            object: nil,
-            queue: .main
+        wakeObservation = NSWorkspace.shared.notificationCenter.addObserver(
+            of: NSWorkspace.self, for: .didWake
         ) { [weak self] _ in
-            // queue: .main delivers on the main thread.
-            MainActor.assumeIsolated { self?.store.reload() }
+            self?.store.reload()
         }
     }
 
@@ -229,7 +243,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func handleDarwinNotification() {
         let path = "/tmp/dockfolders_open"
-        guard let content = try? String(contentsOfFile: path, encoding: .utf8) else { return }
+        guard let content = try? String(contentsOf: URL(filePath: path), encoding: .utf8) else { return }
         try? FileManager.default.removeItem(atPath: path)
 
         let parts = content.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -251,6 +265,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func openFolderPopup(named folderName: String, mousePosition: NSPoint? = nil,
                                  knownIconCenter: NSPoint? = nil) {
+        // The launcher's notification after the event tap already opened this
+        // popup, or after the click that closed it: nothing to look up.
+        guard !FolderPopupController.shared.isEcho(folderName: folderName) else { return }
         guard let folder = store.folders.first(where: { $0.name == folderName })
                 ?? store.loadFolder(named: folderName) else { return }
 
@@ -287,6 +304,7 @@ struct DockFoldersApp: App {
 
         Settings {
             SettingsView()
+                .environment(appDelegate.store)
         }
         .windowResizability(.contentSize)
     }

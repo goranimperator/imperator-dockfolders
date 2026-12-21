@@ -1,5 +1,6 @@
 import Foundation
 import AppKit
+import System
 
 /// Which mounted volumes `AppDiscovery` is allowed to walk. Lives in
 /// UserDefaults so the settings pane and the scan read the same values.
@@ -38,8 +39,9 @@ nonisolated enum VolumeScanSettings {
     }
 }
 
-/// Scans from a detached task in the app picker, so it opts out of the
-/// module's default main-actor isolation. File system reads only.
+/// Scans off the main actor for the app picker (`installedApps()` is
+/// `@concurrent`), so it opts out of the module's default main-actor
+/// isolation. File system reads only.
 nonisolated class AppDiscovery {
     /// How many levels below a mounted volume's root the scan descends. A
     /// removable disk is a whole filesystem, not a curated /Applications, so
@@ -53,14 +55,15 @@ nonisolated class AppDiscovery {
     /// and make the scan as slow as the backup is large.
     private static let skippedDirectoryNames: Set<String> = ["Backups.backupdb"]
 
-    static func installedApps() -> [URL] {
+    @concurrent static func installedApps() async -> [URL] {
         let fm = FileManager.default
         var apps: [URL] = []
 
         var searchPaths = [
             "/Applications",
             "/System/Applications",
-            fm.homeDirectoryForCurrentUser.appendingPathComponent("Applications").path
+            fm.homeDirectoryForCurrentUser
+                .appending(path: "Applications", directoryHint: .checkFileSystem).fileSystemPath
         ]
 
         // Include apps bundled inside Xcode (Icon Composer, Instruments, etc.)
@@ -77,11 +80,21 @@ nonisolated class AppDiscovery {
 
         if VolumeScanSettings.scanExternalDrives {
             for volume in scannableVolumes() {
-                collectApps(in: volume.path, into: &apps, depthRemaining: volumeScanDepth)
+                collectApps(in: volume.fileSystemPath, into: &apps, depthRemaining: volumeScanDepth)
             }
         }
 
         return apps.sorted { $0.lastPathComponent.localizedCaseInsensitiveCompare($1.lastPathComponent) == .orderedAscending }
+    }
+
+    /// One path per app however it was reached, for telling whether two URLs are
+    /// the same app. Safari, and the other apps macOS keeps in its Cryptex, is a
+    /// symlink in /Applications: the scan lists /Applications/Safari.app, a
+    /// folder's link resolves to /System/Cryptexes/App/..., and the open panel can
+    /// return /System/Volumes/Preboot/Cryptexes/App/.... Resolving every symlink
+    /// in the path brings all three to the last. Reads the disk.
+    static func identityPath(of url: URL) -> String {
+        url.resolvingSymlinksInPath().fileSystemPath
     }
 
     /// Mounted external volumes, before the user's own exclusions. Settings
@@ -133,9 +146,9 @@ nonisolated class AppDiscovery {
         guard let entries = try? fm.contentsOfDirectory(atPath: dir) else { return }
 
         for entry in entries where !entry.hasPrefix(".") {
-            let fullPath = (dir as NSString).appendingPathComponent(entry)
+            let fullPath = FilePath(dir).appending(entry).string
             if entry.hasSuffix(".app") {
-                apps.append(URL(fileURLWithPath: fullPath))
+                apps.append(URL(filePath: fullPath, directoryHint: .checkFileSystem))
                 continue
             }
             if skippedDirectoryNames.contains(entry) { continue }

@@ -21,8 +21,8 @@ class DockController {
            LauncherGenerator.folderName(forDockURL: url) == folderURL.lastPathComponent {
             return true
         }
-        let launcherPath = LauncherGenerator.launcherURL(for: folderURL).path
-        let folderPath = folderURL.path + "/"
+        let launcherPath = LauncherGenerator.launcherURL(for: folderURL).fileSystemPath
+        let folderPath = folderURL.fileSystemPath + "/"
         let allVariants = dockURLVariants(for: launcherPath) + dockURLVariants(for: folderPath)
         return allVariants.contains(urlString)
     }
@@ -51,60 +51,176 @@ class DockController {
         cachedDockURLs = nil
     }
 
+    /// Whether the folder is in the Dock, counting a change still queued for it:
+    /// a folder asked into the Dock answers true while its job runs, so the
+    /// window shows the change when it is asked for.
     func isFolderInDock(_ folderURL: URL) -> Bool {
+        requested[folderURL.lastPathComponent]?.inDock ?? isListedInDock(folderURL)
+    }
+
+    /// Whether the Dock's own list holds the folder now.
+    private func isListedInDock(_ folderURL: URL) -> Bool {
         dockURLSet().contains { matchesFolder($0, folderURL: folderURL) }
     }
 
-    func addToDock(_ folderURL: URL) {
-        invalidateDockCache()
-        guard !isFolderInDock(folderURL) else { return }
+    // MARK: - Dock work
 
-        LauncherGenerator.ensureLaunchersDirectory()
-        LauncherGenerator.generateLauncher(for: folderURL)
+    // Everything that changes the Dock or a launcher runs as one job in a queue,
+    // off the main thread where it is slow. Jobs run one at a time, in the order
+    // they were asked for: two builds of a launcher never overlap, and a removal
+    // cannot be undone by a build that ends after it. The Dock restarts once,
+    // after the last job, however many changed it.
+    //
+    // Folders are keyed by name, never by `URL` equality: a folder URL built
+    // with `directoryHint: .checkFileSystem` carries a trailing slash, one
+    // built otherwise may not, and the two do not compare equal.
 
-        // A real file URL, so every reserved character is encoded. Escaping only
-        // spaces left `#`, `?` and `%` raw, and a name like "Dev #1" was stored
-        // as a URL whose path stops at "Dev ".
-        let urlString = URL(fileURLWithPath: LauncherGenerator.launcherURL(for: folderURL).path).absoluteString
-        // The plist below is XML: a folder named "Tools & Utils" made it invalid
-        // and `defaults` then silently added nothing.
-        let xmlURLString = urlString
-            .replacingOccurrences(of: "&", with: "&amp;")
-            .replacingOccurrences(of: "<", with: "&lt;")
-            .replacingOccurrences(of: ">", with: "&gt;")
+    private var lastJob: Task<Void, Never>?
+    /// Jobs queued or running.
+    private var openJobs = 0
+    /// Whether a finished job changed what the Dock shows, so the Dock restarts
+    /// when the queue empties.
+    private var restartDue = false
+    /// Numbers jobs, so a later request for a folder can tell its job from an
+    /// earlier one.
+    private var jobCount = 0
+    /// The newest icon job for each folder, so a newer request can cancel it.
+    private var iconJobs: [String: (number: Int, task: Task<Void, Never>)] = [:]
+    /// Dock changes asked for whose job has not finished, by folder name: true
+    /// for into the Dock.
+    private var requested: [String: (inDock: Bool, number: Int)] = [:]
 
-        let plistXML = """
-        <dict>
-            <key>tile-data</key>
+    /// Queues `work` behind every job already queued. `work` hands anything slow
+    /// to a `@concurrent` function and returns true when the Dock has to restart
+    /// to show what it changed.
+    @discardableResult
+    private func enqueue(_ work: @escaping @MainActor () async -> Bool) -> Task<Void, Never> {
+        let previous = lastJob
+        openJobs += 1
+        let job = Task {
+            await previous?.value
+            if await work() { restartDue = true }
+            openJobs -= 1
+            if openJobs == 0, restartDue {
+                restartDue = false
+                await Self.run("/usr/bin/killall", ["Dock"])
+            }
+        }
+        lastJob = job
+        return job
+    }
+
+    /// Redraws the folder's icon and rebuilds its launcher, then restarts the
+    /// Dock. Returns at once; the work runs in the queue. A newer request for
+    /// the folder cancels this one whether it is queued or running, so a burst
+    /// of changes draws once, from what is on disk when the last job starts.
+    func refreshIcon(forFolderAt folderURL: URL) {
+        let name = folderURL.lastPathComponent
+        iconJobs[name]?.task.cancel()
+        jobCount += 1
+        let number = jobCount
+        let task = enqueue {
+            defer { if self.iconJobs[name]?.number == number { self.iconJobs[name] = nil } }
+            self.invalidateDockCache()
+            guard !Task.isCancelled, self.isListedInDock(folderURL) else { return false }
+            await IconGenerator.generateIcon(for: folderURL)
+            return !Task.isCancelled
+        }
+        iconJobs[name] = (number, task)
+    }
+
+    /// Redraws every folder's icon in the queue, so it cannot race a change to
+    /// one folder. The Dock is not restarted for it.
+    func regenerateAllIcons() {
+        enqueue {
+            await IconGenerator.regenerateAllIcons()
+            return false
+        }
+    }
+
+    /// Restarts the Dock, after any work already queued and once for all of it.
+    func refreshDock() async {
+        await enqueue { true }.value
+    }
+
+    /// Adds the folder's launcher to the Dock: draws the folder's icon once,
+    /// builds the launcher with it, writes the Dock entry and restarts the
+    /// Dock. Returns the job, for a caller that waits until the Dock's own list
+    /// holds the folder.
+    @discardableResult
+    func addToDock(_ folderURL: URL) -> Task<Void, Never> {
+        let name = folderURL.lastPathComponent
+        let number = request(name, inDock: true)
+        return enqueue {
+            defer { self.settle(name, number) }
+            self.invalidateDockCache()
+            guard !self.isListedInDock(folderURL) else { return false }
+
+            await IconGenerator.generateIcon(for: folderURL, makeLauncher: true)
+
+            // A real file URL, so every reserved character is encoded. Escaping only
+            // spaces left `#`, `?` and `%` raw, and a name like "Dev #1" was stored
+            // as a URL whose path stops at "Dev ".
+            let urlString = URL(
+                filePath: LauncherGenerator.launcherURL(for: folderURL).fileSystemPath,
+                directoryHint: .checkFileSystem
+            ).absoluteString
+            // The plist below is XML: a folder named "Tools & Utils" made it invalid
+            // and `defaults` then silently added nothing.
+            let xmlURLString = urlString
+                .replacingOccurrences(of: "&", with: "&amp;")
+                .replacingOccurrences(of: "<", with: "&lt;")
+                .replacingOccurrences(of: ">", with: "&gt;")
+
+            let plistXML = """
             <dict>
-                <key>file-data</key>
+                <key>tile-data</key>
                 <dict>
-                    <key>_CFURLString</key><string>\(xmlURLString)</string>
-                    <key>_CFURLStringType</key><integer>15</integer>
+                    <key>file-data</key>
+                    <dict>
+                        <key>_CFURLString</key><string>\(xmlURLString)</string>
+                        <key>_CFURLStringType</key><integer>15</integer>
+                    </dict>
                 </dict>
+                <key>tile-type</key><string>file-tile</string>
             </dict>
-            <key>tile-type</key><string>file-tile</string>
-        </dict>
-        """
+            """
 
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/defaults")
-        process.arguments = ["write", "com.apple.dock", "persistent-apps", "-array-add", plistXML]
-        try? process.run()
-        process.waitUntilExit()
-
-        refreshDock()
+            await Self.run("/usr/bin/defaults", ["write", "com.apple.dock", "persistent-apps", "-array-add", plistXML])
+            return true
+        }
     }
 
-    func removeFromDock(_ folderURL: URL) {
+    /// Takes the folder's tiles out of the Dock, deletes its launcher and
+    /// restarts the Dock. Cancels an icon job still queued for the folder.
+    @discardableResult
+    func removeFromDock(_ folderURL: URL) -> Task<Void, Never> {
+        let name = folderURL.lastPathComponent
+        iconJobs[name]?.task.cancel()
+        let number = request(name, inDock: false)
+        return enqueue {
+            defer { self.settle(name, number) }
+            await self.removeFromSection("persistent-apps", folderURL: folderURL)
+            await self.removeFromSection("persistent-others", folderURL: folderURL)
+            LauncherGenerator.removeLauncher(for: folderURL)
+            return true
+        }
+    }
+
+    private func request(_ name: String, inDock: Bool) -> Int {
+        jobCount += 1
+        requested[name] = (inDock, jobCount)
+        return jobCount
+    }
+
+    /// A Dock change's job has ended: the Dock's own list answers for the folder
+    /// again, unless a later change for it is still queued.
+    private func settle(_ name: String, _ number: Int) {
+        if requested[name]?.number == number { requested[name] = nil }
         invalidateDockCache()
-        removeFromSection("persistent-apps", folderURL: folderURL)
-        removeFromSection("persistent-others", folderURL: folderURL)
-        LauncherGenerator.removeLauncher(for: folderURL)
-        refreshDock()
     }
 
-    private func removeFromSection(_ section: String, folderURL: URL) {
+    private func removeFromSection(_ section: String, folderURL: URL) async {
         var plist = readDockSection(section)
         let before = plist.count
 
@@ -116,19 +232,14 @@ class DockController {
         }
 
         if plist.count < before {
-            writeDockSection(section, entries: plist)
+            await writeDockSection(section, entries: plist)
         }
     }
 
-    func refreshDock() {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/killall")
-        process.arguments = ["Dock"]
-        try? process.run()
-        process.waitUntilExit()
-    }
-
     private func readDockSection(_ section: String) -> [[String: Any]] {
+        // The Dock and `defaults` write the list from other processes; without a
+        // synchronize this process can read its own older copy.
+        CFPreferencesAppSynchronize("com.apple.dock" as CFString)
         guard let value = CFPreferencesCopyAppValue(
             section as CFString,
             "com.apple.dock" as CFString
@@ -136,13 +247,26 @@ class DockController {
         return value as? [[String: Any]] ?? []
     }
 
-    private func writeDockSection(_ section: String, entries: [[String: Any]]) {
+    private func writeDockSection(_ section: String, entries: [[String: Any]]) async {
         guard let data = try? PropertyListSerialization.data(fromPropertyList: entries, format: .xml, options: 0),
               let xmlString = String(data: data, encoding: .utf8) else { return }
+        await Self.run("/usr/bin/defaults", ["write", "com.apple.dock", section, xmlString])
+    }
+
+    /// Runs a command-line tool and waits for it to exit without holding a
+    /// thread: the caller is suspended, not blocked.
+    private nonisolated static func run(_ tool: String, _ arguments: [String]) async {
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/defaults")
-        process.arguments = ["write", "com.apple.dock", section, xmlString]
-        try? process.run()
-        process.waitUntilExit()
+        process.executableURL = URL(filePath: tool)
+        process.arguments = arguments
+        await withCheckedContinuation { exited in
+            process.terminationHandler = { _ in exited.resume() }
+            do {
+                try process.run()
+            } catch {
+                process.terminationHandler = nil
+                exited.resume()
+            }
+        }
     }
 }

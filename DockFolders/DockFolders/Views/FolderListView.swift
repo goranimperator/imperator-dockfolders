@@ -1,5 +1,8 @@
+import AppKit
 import SwiftUI
 
+/// The sidebar's folder rows, the same as Imperator MenuBarFolders' sidebar: grip,
+/// glyph, name and count, then the Dock indicator and the trash.
 struct FolderListView: View {
     @Environment(FolderStore.self) private var store
     @Binding var selectedFolder: DockFolder?
@@ -8,82 +11,56 @@ struct FolderListView: View {
     @State private var editedName: String = ""
     @FocusState private var isRenameFieldFocused: Bool
 
-    /// Display order as folder ids. Follows the store, except while a row is
-    /// lifted, when it is the live order the other rows slide into.
-    @State private var order: [String] = []
-    @State private var lifted: LiftedRow?
-    /// Height of one row including its gaps. Measured off a rendered row; the
-    /// starting value is that measurement on macOS 27.
-    @State private var rowPitch: CGFloat = 51
-
-    private struct LiftedRow {
-        let id: String
-        /// Pointer position in the list's coordinate space.
-        var pointerY: CGFloat
-        /// Pointer minus row centre when lifted, so the row stays where it was
-        /// grabbed instead of jumping to centre on the pointer.
-        let grab: CGFloat
-        let startOrder: [String]
-    }
-
-    private static let space = "folderList"
-    /// The same settle as the app grid, so both reorders feel like one thing.
+    /// Brandbook 7.18, the house settle, for the VoiceOver moves.
     private static let settle = Animation.spring(response: 0.32, dampingFraction: 0.8)
+    /// Where each row sits, so a dropped row glides into its place (`DropLanding`).
+    @State private var rowFrames = RowFrames<String>()
 
     /// Whitespace around a row's fill: at the sidebar edges and between rows.
     private static let gap: CGFloat = 8
-    /// Where the row's content sits, matching the settings rows above the list.
+    /// Where the row's content sits, matching the rows below the list.
     private static let contentMargin: CGFloat = 20
+    /// Vertical padding inside the fill.
+    private static let contentPaddingY: CGFloat = 12
+    /// Between the parts of a row.
+    private static let itemGap: CGFloat = 10
+    /// Every glyph in a row, the grip, the folder, the Dock and the trash, is fitted
+    /// into one square of the grip's height, so all of them are the same size.
+    private static let glyph: CGFloat = DragGrip.height
 
     var body: some View {
-        // Positioned rows in a scroll view rather than a List. A List reorders
-        // through a system drag session: a translucent snapshot follows the
-        // pointer and an insertion line shows the target, while the rows stay
-        // put until the drop. Here the row itself lifts and the others slide
-        // out of its way, the same as in the app grid. This departs from
-        // BrandBook 7.18 (.onMove) on purpose.
-        GeometryReader { geo in
-            ScrollView {
-                ZStack(alignment: .topLeading) {
-                    ForEach(orderedFolders) { folder in
-                        row(folder)
-                            .frame(width: geo.size.width)
-                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                                if height > 0 && abs(height - rowPitch) > 0.5 { rowPitch = height }
-                            }
-                            .scaleEffect(lifted?.id == folder.id ? 1.03 : 1)
-                            .shadow(
-                                color: .black.opacity(lifted?.id == folder.id ? 0.45 : 0),
-                                radius: lifted?.id == folder.id ? 12 : 0,
-                                y: lifted?.id == folder.id ? 6 : 0
-                            )
-                            .position(x: geo.size.width / 2, y: centerY(of: folder))
-                            .zIndex(lifted?.id == folder.id ? 1 : 0)
-                            // Animates the lift and, on release, the glide into
-                            // the slot. While held the row tracks the pointer.
-                            .animation(Self.settle, value: lifted?.id == folder.id)
-                            .simultaneousGesture(
-                                DragGesture(minimumDistance: 3, coordinateSpace: .named(Self.space))
-                                    .onChanged { value in drag(folder, value) }
-                                    .onEnded { _ in drop() },
-                                including: editingFolder == folder ? .subviews : .all
-                            )
-                            .accessibilityAction(named: "Move Up") { move(folder, by: -1) }
-                            .accessibilityAction(named: "Move Down") { move(folder, by: 1) }
-                            .transition(.opacity)
-                    }
+        // Apple's own drag to reorder (brandbook 7.18): `.reorderable()` on the rows and
+        // `.reorderContainer(for:)` on the stack. The row you grab lifts, the others slide
+        // out of its way, and SwiftUI hands over the move once, on the drop.
+        ScrollView {
+            VStack(spacing: 0) {
+                ForEach(store.folders) { folder in
+                    row(folder)
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { rowFrames.byID[folder.id] = $0 }
+                        .accessibilityAction(named: "Move Up") { move(folder, by: -1) }
+                        .accessibilityAction(named: "Move Down") { move(folder, by: 1) }
                 }
-                .frame(width: geo.size.width, height: CGFloat(orderedFolders.count) * rowPitch + Self.gap)
-                .coordinateSpace(name: Self.space)
+                .reorderable()
+            }
+            .padding(.vertical, Self.gap / 2)
+            .reorderContainer(for: DockFolder.self, isEnabled: store.folders.count > 1 && editingFolder == nil) { difference in
+                var next = store.folders
+                difference.apply(to: &next)
+                // Also for a drop back into its own place: the row glides there.
+                DropLanding.target = rowFrames.landing(of: difference.sources.first, in: next.map(\.id),
+                                                       oldOrder: store.folders.map(\.id))
+                guard next.map(\.id) != store.folders.map(\.id) else { return }
+                store.reorderFolders(to: next)
+            }
+            .onDropSessionUpdated { session in
+                switch session.phase {
+                case .entering: DropLanding.prepare(); rowFrames.dragEntered()
+                case .ended, .dataTransferCompleted: DropLanding.target = nil
+                default: break
+                }
             }
         }
         .frame(minWidth: 200)
-        .onAppear { order = store.folders.map(\.id) }
-        .onChange(of: store.folders.map(\.id)) { _, ids in
-            // Adding, deleting, renaming and a committed reorder land here.
-            guard lifted == nil, ids != order else { return }
-            withAnimation(Self.settle) { order = ids }
-        }
         .onChange(of: isRenameFieldFocused) { _, focused in
             if !focused, let folder = editingFolder {
                 commitRename(folder)
@@ -110,106 +87,89 @@ struct FolderListView: View {
         }
     }
 
-    /// One folder row: grip, glyph, name and count, the Dock indicator and,
-    /// on the selected row, the trash.
     private func row(_ folder: DockFolder) -> some View {
+        // The selected row sits on a grey fill (brandbook 7.5), light enough that the
+        // row keeps its own colours: the name .primary, the rest .secondary.
         let isSelected = selectedFolder == folder
-        return HStack(spacing: 10) {
+        return HStack(spacing: Self.itemGap) {
+            // Brandbook 7.18: the grip is .secondary at all times.
             DragGrip()
                 .help("Drag to reorder")
-                // BrandBook 7.18 says .tertiary at all times. White on the
-                // selected row is a deviation: the brand fill swallows .tertiary.
-                .foregroundStyle(isSelected ? AnyShapeStyle(.white) : AnyShapeStyle(.tertiary))
+                .foregroundStyle(.secondary)
 
-            // Same weight as the dock indicator on the trailing edge of
-            // the row, so both row glyphs read as one set, and the same
-            // height as the grip beside it.
-            FolderGlyph(size: DragGrip.height)
-                .foregroundStyle(isSelected ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
+            glyph("folder")
+
             if editingFolder == folder {
-                TextField("Folder name", text: $editedName, onCommit: {
-                    commitRename(folder)
-                })
-                .textFieldStyle(.roundedBorder)
+                TextField("Folder name", text: $editedName)
+                .onSubmit { commitRename(folder) }
+                .textFieldStyle(.bordered)
+                .textInputBorderShape(.roundedRectangle)
                 .focused($isRenameFieldFocused)
+                // Focused once the field is in the window (brandbook 19).
+                .onAppear { isRenameFieldFocused = true }
+                // Escape keeps the old name (brandbook 19).
+                .onExitCommand { editingFolder = nil }
             } else {
-                VStack(alignment: .leading) {
-                    // One line each, truncated: the selected row gives up width
-                    // to its trash button, and a name that wrapped there made
-                    // that row taller than the pitch every row is placed on.
+                VStack(alignment: .leading, spacing: 2) {
+                    // Brandbook 7.5: names in a row are 13pt.
                     Text(folder.name)
-                        .font(.system(size: 14))
+                        .font(.system(size: 13))
                         .lineLimit(1)
                         .truncationMode(.tail)
-                        .foregroundStyle(isSelected ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
+                        .foregroundStyle(.primary)
+                    // Brandbook 3.2: status and metadata are 11pt regular, under the name.
                     Text("\(folder.apps.count) apps")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.system(size: 11))
                         .lineLimit(1)
-                        .foregroundStyle(isSelected ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                        .foregroundStyle(.secondary)
                 }
                 .contentShape(Rectangle())
                 .simultaneousGesture(TapGesture(count: 2).onEnded {
                     editedName = folder.name
                     editingFolder = folder
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                        isRenameFieldFocused = true
-                    }
                 })
             }
-            Spacer()
-            if editingFolder != folder {
-                // Rows have no hover state (BrandBook 7.5): what a row used to
-                // reveal under the pointer is revealed on selection instead.
-                HStack(spacing: isSelected ? 6 : 0) {
-                    if folder.isInDock {
-                        Image(systemName: "dock.rectangle")
-                            .font(.system(size: 14))
-                            .foregroundStyle(isSelected ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
-                    }
 
-                    Button(action: { folderToDelete = folder }) {
-                        Image(systemName: "trash")
-                            .font(.system(size: 13))
-                            .foregroundStyle(isSelected ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
+            Spacer()
+
+            if editingFolder != folder {
+                // Brandbook 7.5: the tools are always shown, in the text colour, and
+                // nothing in the row changes under the pointer.
+                HStack(spacing: Self.itemGap) {
+                    // The Dock state and its switch in one: Apple's Dock symbol while the
+                    // folder is in the Dock, struck through while it is not.
+                    Button(action: { store.toggleDock(for: folder) }) {
+                        Image(nsImage: folder.isInDock ? DockGlyph.docked : DockGlyph.notDocked)
+                            .renderingMode(.template)
+                            .frame(width: Self.glyph, height: Self.glyph)
+                            .foregroundStyle(.secondary)
                     }
-                    // .plain, not .borderless: borderless tints the
-                    // label with the accent colour, so the trash came
-                    // out a different colour from the dock indicator
-                    // beside it.
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressedButtonStyle())
+                    .help(folder.isInDock ? "Remove from Dock" : "Add to Dock")
+                    .accessibilityLabel(folder.isInDock ? "Remove from Dock" : "Add to Dock")
+                    Button(action: { folderToDelete = folder }) {
+                        glyph("trash")
+                    }
+                    .buttonStyle(PressedButtonStyle())
                     .help("Delete")
-                    .frame(width: isSelected ? nil : 0)
-                    .opacity(isSelected ? 1 : 0)
-                    .clipped()
                 }
-                .animation(.easeInOut(duration: 0.15), value: isSelected)
             }
         }
-        // Inner padding, inside the fill. Reaches the 20pt margin the
-        // settings rows above the list use, so the grip lines up with
-        // their labels and the dock indicator with their toggles.
-        .padding(.leading, Self.contentMargin - Self.gap)
-        .padding(.trailing, Self.contentMargin - Self.gap)
-        .padding(.vertical, 6)
+        // Inner padding, inside the fill. Reaches the 20pt margin the rows below the
+        // list use, so the grip lines up with their labels.
+        .padding(.horizontal, Self.contentMargin - Self.gap)
+        .padding(.vertical, Self.contentPaddingY)
         .frame(maxWidth: .infinity, alignment: .leading)
-        // The fill rides on the content, not on listRowBackground: that
-        // one is clipped to the row box, whose trailing edge the list
-        // keeps a few points inside the sidebar, so the right margin
-        // could never be made to match the left.
-        .background(
+        // The fill rides on the content. 6pt is the radius brandbook 13 gives rows.
+        .background {
             RoundedRectangle(cornerRadius: 6)
-                .fill(isSelected ? AppColors.brand : Color.clear)
-        )
+                .fill(isSelected ? Color.primary.opacity(0.05) : Color.clear)
+        }
         // Outer padding: the visible whitespace around the fill.
         .padding(.horizontal, Self.gap)
         .padding(.vertical, Self.gap / 2)
-        // Hit testing goes last, so the whole padded row selects, not
-        // just the area the labels happen to cover.
+        // Hit testing goes last, so the whole padded row selects.
         .contentShape(Rectangle())
-        // The pointing hand is the only thing on a row that answers the
-        // pointer (BrandBook 7.5). None while the rename field is open: a text
-        // field keeps its own cursor (7.16).
-        .cursor(editingFolder == folder ? nil : .pointingHand)
         .onTapGesture { selectedFolder = folder }
         .contextMenu {
             Button(folder.isInDock ? "Remove from Dock" : "Add to Dock") {
@@ -222,72 +182,26 @@ struct FolderListView: View {
         }
     }
 
-    private var orderedFolders: [DockFolder] {
-        let byId = Dictionary(store.folders.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        var seen = Set<String>()
-        var result: [DockFolder] = []
-        for id in order {
-            if let folder = byId[id], seen.insert(id).inserted { result.append(folder) }
-        }
-        for folder in store.folders where seen.insert(folder.id).inserted { result.append(folder) }
-        return result
+    /// An SF Symbol at one point size, centred in the row's glyph square, in the
+    /// secondary colour. Set as a font, not scaled to fit: symbols at one point size
+    /// share Apple's own size and vertical centre, where a scaled-to-fit wide symbol
+    /// (the Dock) sat lower than a tall one (the trash).
+    private func glyph(_ name: String) -> some View {
+        Image(systemName: name)
+            .font(.system(size: 13))
+            .frame(width: Self.glyph, height: Self.glyph)
+            .foregroundStyle(.secondary)
     }
 
-    private func centerY(of folder: DockFolder) -> CGFloat {
-        if let lifted, lifted.id == folder.id {
-            return lifted.pointerY - lifted.grab
-        }
-        let index = order.firstIndex(of: folder.id) ?? order.count
-        return Self.gap / 2 + (CGFloat(index) + 0.5) * rowPitch
-    }
-
-    private func drag(_ folder: DockFolder, _ value: DragGesture.Value) {
-        if lifted == nil {
-            lifted = LiftedRow(
-                id: folder.id,
-                pointerY: value.startLocation.y,
-                grab: value.startLocation.y - centerY(of: folder),
-                startOrder: order
-            )
-            NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
-        }
-        guard var current = lifted, current.id == folder.id else { return }
-        current.pointerY = value.location.y
-        lifted = current
-
-        let rowCenter = current.pointerY - current.grab
-        let target = min(max(Int(((rowCenter - Self.gap / 2) / rowPitch).rounded(.down)), 0), order.count - 1)
-        if let from = order.firstIndex(of: folder.id), from != target {
-            withAnimation(Self.settle) {
-                order.remove(at: from)
-                order.insert(folder.id, at: target)
-            }
-            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-        }
-    }
-
-    private func drop() {
-        guard let current = lifted else { return }
-        withAnimation(Self.settle) { lifted = nil }
-        if order != current.startOrder { commitOrder() }
-    }
-
-    /// Keyboard and VoiceOver path: the List this replaced had none either,
-    /// but a row that only a pointer can move is a control half finished.
+    /// Keyboard and VoiceOver path: a row that only a pointer can move is a control
+    /// half finished.
     private func move(_ folder: DockFolder, by step: Int) {
-        guard let from = order.firstIndex(of: folder.id) else { return }
-        let to = min(max(from + step, 0), order.count - 1)
+        var next = store.folders
+        guard let from = next.firstIndex(where: { $0.id == folder.id }) else { return }
+        let to = min(max(from + step, 0), next.count - 1)
         guard to != from else { return }
-        withAnimation(Self.settle) {
-            order.remove(at: from)
-            order.insert(folder.id, at: to)
-        }
-        commitOrder()
-    }
-
-    private func commitOrder() {
-        let byId = Dictionary(store.folders.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        store.reorderFolders(to: order.compactMap { byId[$0] })
+        next.insert(next.remove(at: from), at: to)
+        withAnimation(Self.settle) { store.reorderFolders(to: next) }
     }
 
     private func commitRename(_ folder: DockFolder) {
@@ -300,7 +214,78 @@ struct FolderListView: View {
                 selectedFolder = store.folders.first { $0.name == trimmed }
             }
         } catch {
-            // Rename failed — name reverts visually on next reload
+            // The rename failed: the name reverts on the next reload.
+        }
+    }
+}
+
+/// The Dock symbol for a folder's Dock state: Apple's `dock.rectangle`, struck through when
+/// the folder is not in the Dock. SF Symbols has no slashed form of it (macOS 27.3), so the
+/// slash is drawn as Apple draws `rectangle.slash` over the same frame: one line from top
+/// left to bottom right, 4.8 of 64 points wide with round ends, and a clear gap of 3.67
+/// points on each side cut out of the frame and the Dock bar. Fitted to Apple's pixels on
+/// 2026-12-21 (brandbook 7.21).
+enum DockGlyph {
+    static let docked = make(slashed: false)
+    static let notDocked = make(slashed: true)
+
+    /// `nonisolated`, so the drawing handler is too (brandbook 7.21).
+    nonisolated private static func make(slashed: Bool) -> NSImage {
+        let pointSize: CGFloat = 13
+        let configuration = NSImage.SymbolConfiguration(pointSize: pointSize, weight: .regular)
+        guard let symbol = NSImage(systemSymbolName: "dock.rectangle", accessibilityDescription: nil)?
+            .withSymbolConfiguration(configuration) else { return NSImage() }
+        let image = NSImage(size: symbol.size, flipped: false) { rect in
+            symbol.draw(in: rect)
+            guard slashed, let context = NSGraphicsContext.current?.cgContext else { return true }
+            // Apple's slash in `rectangle.slash` at 64pt, moved onto this symbol's 90 by 69
+            // canvas (`rectangle` and `dock.rectangle` share it) and kept as fractions of it.
+            let from = CGPoint(x: rect.minX + rect.width * 0.14711, y: rect.minY + rect.height * 0.95630)
+            let to = CGPoint(x: rect.minX + rect.width * 0.84656, y: rect.minY + rect.height * 0.04507)
+            let unit = pointSize / 64
+            context.setLineCap(.round)
+            context.setBlendMode(.clear)
+            context.setLineWidth((4.805 + 2 * 3.67) * unit)
+            context.move(to: from)
+            context.addLine(to: to)
+            context.strokePath()
+            context.setBlendMode(.normal)
+            context.setStrokeColor(NSColor.black.cgColor)
+            context.setLineWidth(4.805 * unit)
+            context.move(to: from)
+            context.addLine(to: to)
+            context.strokePath()
+            return true
+        }
+        image.isTemplate = true   // takes the colour of the glyphs beside it
+        return image
+    }
+}
+
+/// The move SwiftUI hands over when a dragged item is dropped, applied to the list.
+/// Apple's own example for a single collection (brandbook 7.18): the moved items come
+/// out in their order and go back in before `destination`, or at the end.
+extension ReorderDifference where CollectionID == ReorderableSingleCollectionIdentifier {
+    func apply<C>(to collection: inout C)
+        where C: RangeReplaceableCollection,
+              C.Element: Identifiable,
+              C.Element.ID == ItemID
+    {
+        let moving = Set(sources)
+        guard !moving.isEmpty else { return }
+        var moved: [C.Element] = []
+        moved.reserveCapacity(moving.count)
+        collection.removeAll { element in
+            guard moving.contains(element.id) else { return false }
+            moved.append(element)
+            return true
+        }
+        switch destination.position {
+        case .before(let id):
+            let index = collection.firstIndex { $0.id == id } ?? collection.endIndex
+            collection.insert(contentsOf: moved, at: index)
+        case .end:
+            collection.append(contentsOf: moved)
         }
     }
 }

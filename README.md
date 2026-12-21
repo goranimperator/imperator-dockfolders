@@ -15,7 +15,7 @@ your folders on the **left** side among the real apps, gives each one a generate
 what is inside, and opens a keyboard-dismissable popup anchored to the Dock icon.
 
 <p align="center">
-  <img src="docs/screenshot-popup.png" width="336" alt="The Apps folder's popup above its Dock tile: a four by four grid of apps with page dots">
+  <img src="docs/screenshot-popup.png" width="336" alt="The Apps folder's popup above its Dock tile, the tile showing the folder's first apps: a four by four grid of apps with page dots">
 </p>
 
 <p align="center">

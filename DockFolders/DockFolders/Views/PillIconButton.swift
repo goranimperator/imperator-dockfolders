@@ -32,6 +32,9 @@ struct PillIconButton: View {
 
 /// The house reset icon (brandbook 7.21): a circle running 315 degrees, a short tail
 /// along its tangent, and a right-angle arrowhead whose arms flank the tail.
+///
+/// Drawn rather than an SF Symbol: `arrow.counterclockwise` sets its arrowhead on the
+/// circle, and the book draws its own (brandbook 7.21, D-88).
 enum ResetIcon {
     static let image = make()
 

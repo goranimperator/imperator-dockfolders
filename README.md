@@ -161,6 +161,10 @@ default.
   drive keeps its own switch, even next to another drive with the same name. **Choose
   Apps** in the picker opens a file dialog and reaches an app anywhere, however deep and on any
   volume.
+- **An app you moved** on disk shows as Missing. Pick it again in **Add Apps**: it takes its old
+  place in the DockFolder and keeps the name you typed. A DockFolder holds one app per file name.
+  While that app is on disk, the picker leaves out another one with the same file name and tells
+  you which. An app on a drive that is not connected counts as Missing.
 - **Double-click** a folder name or an app label to rename it. Return or a click elsewhere saves
   the new name, and Escape keeps the old one. A DockFolder name cannot start with a dot or hold a
   slash. Custom labels are yours and stay put; the underlying app is untouched.
@@ -297,7 +301,7 @@ DockFolders/DockFolders/
     DropLanding.swift       a dropped item glides into its slot (BrandBook 7.18, shared)
   Resources/                AppIcon.icns, asset catalog
 DockFolders/DockFoldersTests/
-  DockTests.swift           tests of the Dock work and the launchers
+  DockTests.swift           tests of the Dock work, the launchers and adding apps
   Support.swift             the Dock and folder directory the tests use
   *Tests.swift              tests of the shared files (shared)
   MemoryDefaults.swift      settings kept in memory for those tests (shared)

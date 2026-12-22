@@ -30,6 +30,8 @@ struct AppPickerView: View {
     @State private var allApps: [PickerApp] = []
     @State private var selected: Set<PickerApp.ID> = []
     @State private var isScanning = true
+    /// The apps the folder did not take, shown in an alert. The picker closes with it.
+    @State private var notAdded: [AppNotAdded]?
 
     private var filteredApps: [PickerApp] {
         if searchText.isEmpty { return allApps }
@@ -130,6 +132,14 @@ struct AppPickerView: View {
         .onChange(of: folder.apps) {
             addedPaths = Self.identities(of: folder.apps)
         }
+        .alert(notAdded?.alertTitle ?? "", item: $notAdded) { _ in
+            Button("OK") { }
+        } message: { apps in
+            Text(apps.alertMessage)
+        }
+        .onChange(of: notAdded == nil) { _, alertClosed in
+            if alertClosed { dismiss() }
+        }
     }
 
     @ViewBuilder
@@ -190,9 +200,12 @@ struct AppPickerView: View {
     }
 
     private func addSelectedAndClose() {
-        for app in allApps where selected.contains(app.id) {
-            try? store.addApp(to: folder, appURL: app.url)
+        let picked = allApps.filter { selected.contains($0.id) }
+        let leftOut = store.addApps(to: folder, appURLs: picked.map(\.url))
+        if leftOut.isEmpty {
+            dismiss()
+        } else {
+            notAdded = leftOut
         }
-        dismiss()
     }
 }

@@ -36,6 +36,7 @@
 		A20020 /* FolderStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10020; };
 		A20021 /* DockController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10021; };
 		A20022 /* IconGenerator.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10022; };
+		A20023 /* AppDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10023; };
 		A20025 /* LauncherGenerator.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10025; };
 		A20060 /* Support.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20060; };
 		A20061 /* DockTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20061; };
@@ -433,6 +434,7 @@
 				A20020 /* FolderStore.swift in Sources */,
 				A20021 /* DockController.swift in Sources */,
 				A20022 /* IconGenerator.swift in Sources */,
+				A20023 /* AppDiscovery.swift in Sources */,
 				A20025 /* LauncherGenerator.swift in Sources */,
 				A20060 /* Support.swift in Sources */,
 				A20061 /* DockTests.swift in Sources */,

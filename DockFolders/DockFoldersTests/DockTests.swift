@@ -1,8 +1,8 @@
 import Foundation
 import Testing
 
-/// The Dock queue and the launchers, against the Dock in `Support.swift`. One test at a time:
-/// they share that Dock, one directory and `DockController.shared`.
+/// The Dock queue, the launchers and adding apps, against the Dock in `Support.swift`. One test
+/// at a time: they share that Dock, one directory and `DockController.shared`.
 @Suite(.serialized)
 final class DockTests {
     private let store: FolderStore
@@ -152,6 +152,118 @@ final class DockTests {
         try await settle()
         #expect(TestDock.tiles == ["Dev.app", "Work.app"])
         #expect(TestDock.deadTiles == [], "the next restart deleted the launcher of a tile still there")
+    }
+
+    // MARK: - Adding apps
+
+    private static let disk = SystemAccess.applicationSupport.appending(path: "Disk", directoryHint: .isDirectory)
+
+    /// An empty app bundle at a path on the tests' own disk.
+    private func makeApp(_ path: String) throws -> URL {
+        let app = Self.disk.appending(path: path, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+        return app
+    }
+
+    /// Where a folder's apps are on that disk, in the folder's order.
+    private func apps(in name: String) throws -> [String] {
+        let root = AppDiscovery.identityPath(of: Self.disk) + "/"
+        return try folder(name).apps.map { AppDiscovery.identityPath(of: $0.url).replacing(root, with: "") }
+    }
+
+    private var listChanges = 0
+
+    private func countListChanges() {
+        withObservationTracking { _ = store.folders } onChange: {
+            MainActor.assumeIsolated {
+                self.listChanges += 1
+                self.countListChanges()
+            }
+        }
+    }
+
+    /// The link to where the app was stood in the way, so the app could not be added again.
+    @Test func aMovedAppTakesItsOldPlaceAndName() async throws {
+        try await addFolder("Dev", inDock: false)
+        let zulu = try makeApp("Zulu.app")
+        #expect(store.addApps(to: try folder("Dev"), appURLs: [try makeApp("Alpha.app"), zulu]).isEmpty)
+        store.reorderApps(in: try folder("Dev"), to: try folder("Dev").apps.reversed())
+        store.saveLabel(for: try folder("Dev"), appFilename: "Zulu.app", label: "Mine")
+        try FileManager.default.removeItem(at: zulu)
+
+        #expect(store.addApps(to: try folder("Dev"), appURLs: [try makeApp("Moved/Zulu.app")]).isEmpty)
+        #expect(try apps(in: "Dev") == ["Moved/Zulu.app", "Alpha.app"])
+        #expect(DockFoldersPath.loadLabels(in: try folder("Dev").url) == ["Zulu.app": "Mine"])
+    }
+
+    /// A folder holds one app per file name. The second one was left out in silence.
+    @Test func aTakenFileNameIsReportedAndTheRestAdded() async throws {
+        try await addFolder("Dev", inDock: false)
+        let second = try makeApp("Two/Foo.app")
+        let left = store.addApps(to: try folder("Dev"),
+                                 appURLs: [try makeApp("One/Foo.app"), second, try makeApp("Zulu.app")])
+        #expect(left.map(\.url) == [second])
+        #expect(left.alertTitle == "Could not add Foo")
+        #expect(left.alertMessage.hasSuffix("to add \(second.fileSystemPath)."), "which of the two")
+        #expect(try apps(in: "Dev") == ["One/Foo.app", "Zulu.app"])
+    }
+
+    /// The alert named each app in a paragraph of its own, and forty put its button below the screen.
+    @Test func manyTakenFileNamesMakeAShortAlert() async throws {
+        try await addFolder("Dev", inDock: false)
+        let names = (10..<50).map { "App \($0)" }
+        #expect(store.addApps(to: try folder("Dev"), appURLs: try names.map { try makeApp("One/\($0).app") }).isEmpty)
+        let left = store.addApps(to: try folder("Dev"), appURLs: try names.map { try makeApp("Two/\($0).app") })
+        #expect(left.alertTitle == "Could not add 40 apps")
+        #expect(left.alertMessage.hasSuffix("to add: \(names.joined(separator: ", "))."))
+        #expect(left.alertMessage.count < 500)
+    }
+
+    @Test func nothingAddedRestartsNothing() async throws {
+        try await addFolder("Dev")
+        let foo = try makeApp("One/Foo.app")
+        #expect(store.addApps(to: try folder("Dev"), appURLs: [foo]).isEmpty)
+        try await settle()
+        #expect(TestDock.restarts == 2)
+
+        // The same app by another path is in the folder already, which is no fault.
+        let link = try makeApp("Link").appending(path: "Foo.app")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: foo)
+        #expect(store.addApps(to: try folder("Dev"), appURLs: [link]).isEmpty)
+        #expect(store.addApps(to: try folder("Dev"), appURLs: [try makeApp("Two/Foo.app")]).count == 1)
+        try await settle()
+        #expect(TestDock.restarts == 2)
+        #expect(try apps(in: "Dev") == ["One/Foo.app"])
+    }
+
+    /// What the disk refuses is reported too, and the old link stays.
+    @Test func aFolderThatCannotBeWrittenReportsEveryApp() async throws {
+        let dev = try await addFolder("Dev", inDock: false)
+        let foo = try makeApp("Foo.app")
+        #expect(store.addApps(to: dev, appURLs: [foo]).isEmpty)
+        try FileManager.default.removeItem(at: foo)
+        let path = dev.url.path(percentEncoded: false)
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: path) }
+
+        let picked = [try makeApp("Moved/Foo.app"), try makeApp("Zulu.app")]
+        let left = store.addApps(to: try folder("Dev"), appURLs: picked)
+        #expect(left.map(\.url) == picked)
+        #expect(left.alertTitle == "Could not add 2 apps")
+        #expect(left.alertMessage == left.first?.error.localizedDescription, "the disk's answer, once")
+        #expect(try apps(in: "Dev") == ["Foo.app"])
+    }
+
+    /// Each reload reads every folder again, so one per app made a long list slow to add.
+    @Test func manyAppsAreReadBackOnce() async throws {
+        try await addFolder("Dev")
+        let picked = try ["Alpha.app", "Beta.app", "Gamma.app"].map(makeApp)
+        countListChanges()
+        #expect(store.addApps(to: try folder("Dev"), appURLs: picked).isEmpty)
+        #expect(listChanges == 1)
+        try await settle()
+        #expect(try apps(in: "Dev") == ["Alpha.app", "Beta.app", "Gamma.app"])
+        #expect(TestDock.restarts == 2)
     }
 
     // MARK: - Launch upkeep

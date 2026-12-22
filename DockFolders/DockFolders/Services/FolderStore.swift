@@ -368,19 +368,44 @@ final class FolderStore {
         reload()
     }
 
-    func addApp(to folder: DockFolder, appURL: URL) throws {
-        let linkName = appURL.lastPathComponent
-        let linkURL = folder.url.appending(path: linkName, directoryHint: .checkFileSystem)
+    /// Adds the apps, then draws the folder's Dock icon and reloads once, however many there are.
+    /// Returns the ones left out.
+    func addApps(to folder: DockFolder, appURLs: [URL]) -> [AppNotAdded] {
+        var leftOut: [AppNotAdded] = []
+        var changed = false
+        for appURL in appURLs {
+            do {
+                if try link(appURL, in: folder.url) { changed = true }
+            } catch {
+                leftOut.append(AppNotAdded(url: appURL, error: error))
+            }
+        }
 
-        guard !fm.fileExists(atPath: linkURL.fileSystemPath) else { return }
-
-        try fm.createSymbolicLink(at: linkURL, withDestinationURL: appURL)
-
-        if folder.isInDock {
+        if changed && folder.isInDock {
             DockController.shared.refreshIcon(forFolderAt: folder.url)
         }
 
         reload()
+        return leftOut
+    }
+
+    /// Answers false when the folder has that app already. A link to an app that is gone, as after
+    /// a move, gives way: order and typed names are kept by file name, so the new link has both.
+    private func link(_ appURL: URL, in folderURL: URL) throws -> Bool {
+        let linkURL = folderURL.appending(path: appURL.lastPathComponent, directoryHint: .checkFileSystem)
+        let path = linkURL.fileSystemPath
+        // Follows the link, so what it does not find is either nothing or a link to a missing app.
+        if fm.fileExists(atPath: path) {
+            guard AppDiscovery.identityPath(of: linkURL) == AppDiscovery.identityPath(of: appURL) else {
+                throw FileNameTakenError()
+            }
+            return false
+        }
+        if (try? fm.destinationOfSymbolicLink(atPath: path)) != nil {
+            try fm.removeItem(atPath: path)
+        }
+        try fm.createSymbolicLink(at: linkURL, withDestinationURL: appURL)
+        return true
     }
 
     /// `refreshDock: false` as for `reorderApps(in:to:refreshDock:)`.
@@ -438,6 +463,40 @@ enum FolderNameError: LocalizedError {
 
     var errorDescription: String? {
         "A DockFolder name cannot start with a dot or contain a slash."
+    }
+}
+
+/// An app `addApps(to:appURLs:)` left out, and why.
+struct AppNotAdded {
+    let url: URL
+    let error: any Error
+
+    var name: String { url.deletingPathExtension().lastPathComponent }
+}
+
+/// Another app in the folder has the file name, which is what a folder keeps its apps by.
+struct FileNameTakenError: Error {}
+
+extension [AppNotAdded] {
+    var alertTitle: String {
+        count == 1 ? "Could not add \(self[0].name)" : "Could not add \(count) apps"
+    }
+
+    /// Two sentences and a list of names at most: an alert does not scroll, and one that grew
+    /// with each app put its button below the screen.
+    var alertMessage: String {
+        let taken = filter { $0.error is FileNameTakenError }
+        var parts: [String] = []
+        if taken.count == 1 {
+            parts.append("Another app in this DockFolder has the same file name. Remove that one first to add \(taken[0].url.fileSystemPath).")
+        } else if !taken.isEmpty {
+            parts.append("Other apps in this DockFolder have the same file names. Remove those first to add: \(taken.map(\.name).joined(separator: ", ")).")
+        }
+        // A folder that refuses one app refuses them all, so the first answer is enough.
+        if let refused = first(where: { !($0.error is FileNameTakenError) }) {
+            parts.append(refused.error.localizedDescription)
+        }
+        return parts.joined(separator: "\n\n")
     }
 }
 

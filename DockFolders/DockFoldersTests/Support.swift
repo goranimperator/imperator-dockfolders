@@ -10,7 +10,8 @@ enum SystemAccess {
     nonisolated static let launcherHelper: URL? = URL(filePath: "/usr/bin/true")
 
     static func dockSection(_ section: String) -> [[String: Any]] {
-        TestDock.sections[section] ?? []
+        TestDock.reads += 1
+        return TestDock.sections[section] ?? []
     }
 
     @discardableResult
@@ -24,6 +25,8 @@ enum SystemAccess {
 enum TestDock {
     static var sections: [String: [[String: Any]]] = [:]
     static var restarts = 0
+    /// How often one of its two sections was read. Every reload of the folders reads both.
+    static var reads = 0
     /// Makes every `defaults write` fail.
     static var refusesWrites = false
     /// Runs before each write to the list.
@@ -55,7 +58,10 @@ enum TestDock {
 
     /// Puts a tile for an app at the end of the Dock, as the Dock itself writes it.
     static func addTile(forAppAt path: String) {
-        let url = URL(filePath: path, directoryHint: .isDirectory).absoluteString
+        addTile(url: URL(filePath: path, directoryHint: .isDirectory).absoluteString)
+    }
+
+    static func addTile(url: String) {
         sections["persistent-apps", default: []].append([
             "tile-data": ["file-data": ["_CFURLString": url, "_CFURLStringType": 15]],
             "tile-type": "file-tile",

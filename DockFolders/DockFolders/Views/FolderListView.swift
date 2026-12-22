@@ -111,7 +111,7 @@ struct FolderListView: View {
     private func row(_ folder: DockFolder) -> some View {
         // The selected row sits on a grey fill (brandbook 7.5), light enough that the
         // row keeps its own colours: the name .primary, the rest .secondary.
-        let isSelected = selectedFolder == folder
+        let isSelected = selectedFolder?.id == folder.id
         return HStack(spacing: Self.itemGap) {
             // Brandbook 7.18: the grip is .secondary at all times.
             DragGrip()

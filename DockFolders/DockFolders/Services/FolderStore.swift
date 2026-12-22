@@ -25,6 +25,42 @@ nonisolated enum DockFoldersPath {
         // A hand-edited 0 would trap every grid and icon drawing at launch.
         return GridConfig(columns: max(config.columns, 1), itemsPerPage: max(config.itemsPerPage, 1))
     }
+
+    /// The link names in `.apporder`. Empty when the folder was never arranged.
+    static func loadOrder(in folderURL: URL) -> [String] {
+        let file = folderURL.appending(path: ".apporder", directoryHint: .checkFileSystem)
+        guard let data = try? Data(contentsOf: file),
+              let list = try? JSONDecoder().decode([String].self, from: data) else {
+            return []
+        }
+        return list
+    }
+
+    /// The folder's links with the apps they stand for, in the one order the list, the popup and
+    /// the Dock icon show: as arranged and then as the disk lists them, or by name if never arranged.
+    /// Without links that lead nowhere or to an app already listed. Nil for an unreadable folder.
+    static func apps(in folderURL: URL) -> [(link: URL, app: URL)]? {
+        guard let contents = try? FileManager.default.contentsOfDirectory(
+            at: folderURL,
+            includingPropertiesForKeys: [.isAliasFileKey, .isSymbolicLinkKey],
+            options: [.skipsHiddenFiles]
+        ) else { return nil }
+
+        var apps = contents.filter { $0.pathExtension == "app" }.compactMap { link in
+            (try? URL(resolvingAliasFileAt: link, options: [.withoutUI, .withoutMounting])).map { (link: link, app: $0) }
+        }
+        let order = loadOrder(in: folderURL)
+        if order.isEmpty {
+            apps = apps.map { (name: $0.app.deletingPathExtension().lastPathComponent, app: $0) }
+                .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+                .map(\.app)
+        } else {
+            let arranged = order.compactMap { name in apps.first { $0.link.lastPathComponent == name } }
+            apps = arranged + apps.filter { !order.contains($0.link.lastPathComponent) }
+        }
+        var shown: Set<String> = []
+        return apps.filter { shown.insert($0.app.fileSystemPath).inserted }
+    }
 }
 
 extension URL {
@@ -51,9 +87,8 @@ final class FolderStore {
     var folders: [DockFolder] = []
 
     /// Bumped whenever a `.labels` file changes. Labels live on disk and are not
-    /// part of `DockFolder`, so a reload that only changes a label gives an
-    /// equal folder and SwiftUI would not redraw. Views that show labels read
-    /// this to be redrawn.
+    /// part of `DockFolder`, so a new one changes nothing in `folders` and needs no
+    /// reload. What shows or counts labels reads this to be told.
     private(set) var labelsRevision = 0
 
     @ObservationIgnored private let fm = FileManager.default
@@ -163,58 +198,18 @@ final class FolderStore {
     }
 
     private func loadApps(in folderURL: URL) -> [AppEntry] {
-        guard let contents = try? fm.contentsOfDirectory(
-            at: folderURL,
-            includingPropertiesForKeys: [.isAliasFileKey, .isSymbolicLinkKey],
-            options: [.skipsHiddenFiles]
-        ) else { return [] }
-
-        let apps = contents
-            .filter { $0.pathExtension == "app" }
-            .compactMap { localURL -> AppEntry? in
-                guard let resolved = try? URL(resolvingAliasFileAt: localURL, options: [.withoutUI, .withoutMounting]) else {
-                    return nil
-                }
-                return AppEntry(localURL: localURL, resolvedURL: resolved)
-            }
-
-        let order = loadOrder(in: folderURL)
-        if order.isEmpty {
-            return apps.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-        }
-
-        var ordered: [AppEntry] = []
-        for name in order {
-            if let app = apps.first(where: { $0.localURL.lastPathComponent == name }) {
-                ordered.append(app)
-            }
-        }
-        for app in apps where !ordered.contains(where: { $0.id == app.id }) {
-            ordered.append(app)
-        }
-        return ordered
+        (DockFoldersPath.apps(in: folderURL) ?? []).map { AppEntry(localURL: $0.link, resolvedURL: $0.app) }
     }
 
-    private func loadOrder(in folderURL: URL) -> [String] {
+    private func saveOrder(_ links: [String], in folderURL: URL) {
         let orderFile = folderURL.appending(path: ".apporder", directoryHint: .checkFileSystem)
-        guard let data = try? Data(contentsOf: orderFile),
-              let list = try? JSONDecoder().decode([String].self, from: data) else {
-            return []
-        }
-        return list
-    }
-
-    private func saveOrder(_ apps: [AppEntry], in folderURL: URL) {
-        let orderFile = folderURL.appending(path: ".apporder", directoryHint: .checkFileSystem)
-        let names = apps.map { $0.localURL.lastPathComponent }
-        if let data = try? JSONEncoder().encode(names) {
+        if let data = try? JSONEncoder().encode(links) {
             try? data.write(to: orderFile)
         }
     }
 
     func saveLabel(for folder: DockFolder, appFilename: String, label: String?) {
         writeLabel(in: folder.url, appFilename: appFilename, label: label)
-        reload()
     }
 
     /// Sets or clears one app's typed name in the folder's `.labels`.
@@ -238,7 +233,6 @@ final class FolderStore {
         let file = folder.url.appending(path: ".labels", directoryHint: .checkFileSystem)
         try? fm.removeItem(at: file)
         labelsRevision += 1
-        reload()
     }
 
     func resetAllLabelsAcrossFolders() {
@@ -247,11 +241,11 @@ final class FolderStore {
             try? fm.removeItem(at: file)
         }
         labelsRevision += 1
-        reload()
     }
 
     func hasAnyCustomLabels() -> Bool {
-        folders.contains { !DockFoldersPath.loadLabels(in: $0.url).isEmpty }
+        _ = labelsRevision
+        return folders.contains { !DockFoldersPath.loadLabels(in: $0.url).isEmpty }
     }
 
     func saveGridConfig(for folder: DockFolder, config: GridConfig) {
@@ -298,7 +292,7 @@ final class FolderStore {
     /// moved icon. The editor calls `refreshDockIcon(forFolderAt:)` once when
     /// arranging ends instead.
     func reorderApps(in folder: DockFolder, to newOrder: [AppEntry], refreshDock: Bool = true) {
-        saveOrder(newOrder, in: folder.url)
+        saveOrder(newOrder.map(\.localURL.lastPathComponent), in: folder.url)
 
         if refreshDock && folder.isInDock {
             DockController.shared.refreshIcon(forFolderAt: folder.url)
@@ -371,17 +365,25 @@ final class FolderStore {
     /// Adds the apps, then draws the folder's Dock icon and reloads once, however many there are.
     /// Returns the ones left out.
     func addApps(to folder: DockFolder, appURLs: [URL]) -> [AppNotAdded] {
+        // Read before the first link: `.apporder` can still name an app that was removed.
+        let shown = (DockFoldersPath.apps(in: folder.url) ?? []).map(\.link.lastPathComponent)
         var leftOut: [AppNotAdded] = []
-        var changed = false
+        var added: [String] = []
         for appURL in appURLs {
             do {
-                if try link(appURL, in: folder.url) { changed = true }
+                if try link(appURL, in: folder.url) { added.append(appURL.lastPathComponent) }
             } catch {
                 leftOut.append(AppNotAdded(url: appURL, error: error))
             }
         }
 
-        if changed && folder.isInDock {
+        // In a folder arranged by hand the new ones go last, in the order given. A moved one has its place.
+        let new = added.filter { !shown.contains($0) }
+        if !new.isEmpty, !DockFoldersPath.loadOrder(in: folder.url).isEmpty {
+            saveOrder(shown + new, in: folder.url)
+        }
+
+        if !added.isEmpty && folder.isInDock {
             DockController.shared.refreshIcon(forFolderAt: folder.url)
         }
 

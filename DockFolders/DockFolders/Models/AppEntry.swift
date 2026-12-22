@@ -52,8 +52,10 @@ struct AppEntry: Identifiable, Hashable {
         hasher.combine(id)
     }
 
+    /// The icon counts: with the id alone, a reload after an app's update gave an equal list,
+    /// and the window kept the old icon.
     static func == (lhs: AppEntry, rhs: AppEntry) -> Bool {
-        lhs.id == rhs.id
+        lhs.id == rhs.id && lhs.icon === rhs.icon
     }
 }
 

@@ -4,51 +4,47 @@ import Foundation
 class DockController {
     static let shared = DockController()
 
-    private func dockURLVariants(for path: String) -> [String] {
-        let withSpaces = "file://" + path
-        let encoded = "file://" + path.replacingOccurrences(of: " ", with: "%20")
-        // macOS stores dock URLs with and without trailing slash
-        return [withSpaces, encoded, withSpaces + "/", encoded + "/"]
+    /// What the Dock's list says: the folders its tiles stand for, and every tile's URL string.
+    private struct DockList {
+        let folders: Set<String>
+        let urls: Set<String>
     }
 
-    /// Whether a Dock entry's URL string is this folder's tile. Parsed and
-    /// matched by path through `LauncherGenerator.folderName(forDockURL:)`, the
-    /// same rule DockIconLocator uses. The raw string variants stay as a second
-    /// check for entries written before the URL was properly encoded: a name
-    /// with `#` in it was stored unescaped and does not parse back to its path.
-    private func matchesFolder(_ urlString: String, folderURL: URL) -> Bool {
-        if let url = URL(string: urlString),
-           LauncherGenerator.folderName(forDockURL: url) == folderURL.lastPathComponent {
-            return true
-        }
-        let launcherPath = LauncherGenerator.launcherURL(for: folderURL).fileSystemPath
-        let folderPath = folderURL.fileSystemPath + "/"
-        let allVariants = dockURLVariants(for: launcherPath) + dockURLVariants(for: folderPath)
-        return allVariants.contains(urlString)
-    }
+    private var cachedDockList: DockList?
 
-    private var cachedDockURLs: Set<String>?
-
-    /// Read all dock URLs once per batch of isFolderInDock calls.
+    /// The Dock's list, read once per batch of isFolderInDock calls.
     /// Call invalidateDockCache() after modifying the dock.
-    private func dockURLSet() -> Set<String> {
-        if let cached = cachedDockURLs { return cached }
-        let apps = SystemAccess.dockSection("persistent-apps")
-        let others = SystemAccess.dockSection("persistent-others")
-        var urls = Set<String>()
-        for entry in apps + others {
-            if let tileData = entry["tile-data"] as? [String: Any],
-               let fileData = tileData["file-data"] as? [String: Any],
-               let urlString = fileData["_CFURLString"] as? String {
-                urls.insert(urlString)
-            }
-        }
-        cachedDockURLs = urls
-        return urls
+    private func dockList() -> DockList {
+        if let cached = cachedDockList { return cached }
+        let entries = SystemAccess.dockSection("persistent-apps") + SystemAccess.dockSection("persistent-others")
+        let urls = entries.compactMap(Self.urlString)
+        let list = DockList(folders: Set(urls.compactMap(Self.folderName)), urls: Set(urls))
+        cachedDockList = list
+        return list
     }
 
     func invalidateDockCache() {
-        cachedDockURLs = nil
+        cachedDockList = nil
+    }
+
+    private static func urlString(of entry: [String: Any]) -> String? {
+        let file = (entry["tile-data"] as? [String: Any])?["file-data"] as? [String: Any]
+        return file?["_CFURLString"] as? String
+    }
+
+    /// The folder a Dock entry's URL string stands for, by the rule DockIconLocator uses.
+    private static func folderName(forDockEntry urlString: String) -> String? {
+        URL(string: urlString).flatMap(LauncherGenerator.folderName(forDockURL:))
+    }
+
+    /// The raw strings of entries from before the URL was encoded: with a `#` in the name they do
+    /// not parse back to their path. macOS stores them with and without a trailing slash.
+    private static func oldURLStrings(for name: String) -> Set<String> {
+        let paths = [LauncherGenerator.launchersURL.fileSystemPath + "/\(name).app",
+                     DockFoldersPath.baseURL.fileSystemPath + "/\(name)"]
+        return Set(paths.flatMap { path in
+            [path, path.replacingOccurrences(of: " ", with: "%20")].flatMap { ["file://" + $0, "file://" + $0 + "/"] }
+        })
     }
 
     /// Whether the folder is in the Dock, counting a change still queued for it:
@@ -60,7 +56,8 @@ class DockController {
 
     /// Whether the Dock's own list holds the folder now.
     private func isListedInDock(_ folderURL: URL) -> Bool {
-        dockURLSet().contains { matchesFolder($0, folderURL: folderURL) }
+        let name = folderURL.lastPathComponent, list = dockList()
+        return list.folders.contains(name) || !list.urls.isDisjoint(with: Self.oldURLStrings(for: name))
     }
 
     // MARK: - Dock work
@@ -181,7 +178,7 @@ class DockController {
     /// preference that could not be read must not take every launcher with it.
     private func removeUnusedLaunchers() {
         invalidateDockCache()
-        guard !dockURLSet().isEmpty else { return }
+        guard !dockList().urls.isEmpty else { return }
         let fm = FileManager.default
         guard let bundles = try? fm.contentsOfDirectory(
             at: LauncherGenerator.launchersURL, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
@@ -339,10 +336,9 @@ class DockController {
 
     /// Whether a Dock entry is this folder's tile.
     private func isTile(_ entry: [String: Any], of folderURL: URL) -> Bool {
-        guard let tileData = entry["tile-data"] as? [String: Any],
-              let fileData = tileData["file-data"] as? [String: Any],
-              let urlString = fileData["_CFURLString"] as? String else { return false }
-        return matchesFolder(urlString, folderURL: folderURL)
+        guard let urlString = Self.urlString(of: entry) else { return false }
+        let name = folderURL.lastPathComponent
+        return Self.folderName(forDockEntry: urlString) == name || Self.oldURLStrings(for: name).contains(urlString)
     }
 
     private enum SectionChange { case unchanged, written, failed }

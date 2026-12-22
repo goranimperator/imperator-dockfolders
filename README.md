@@ -171,7 +171,8 @@ default.
 - **Arrange** apps the way you would on an iPhone: hold an app (or click **Arrange**) and the
   icons start to wiggle. Drag one and the others move out of its way; hold it at a side edge to
   turn the page. The minus badge at an icon's top left removes it. **Done**, Escape or a click on empty space stops
-  arranging, and the folder's Dock icon is redrawn once, then.
+  arranging, and the folder's Dock icon is redrawn once, then. Apps you add later go last. A
+  DockFolder you have not arranged is in alphabetical order by the apps' own names.
 - **Drag** folders in the sidebar to reorder them. Each row has a Dock icon and a delete button.
   Click the Dock icon to add the folder to the Dock or remove it; it is struck through while the
   folder is not in the Dock.
@@ -301,7 +302,7 @@ DockFolders/DockFolders/
     DropLanding.swift       a dropped item glides into its slot (BrandBook 7.18, shared)
   Resources/                AppIcon.icns, asset catalog
 DockFolders/DockFoldersTests/
-  DockTests.swift           tests of the Dock work, the launchers and adding apps
+  DockTests.swift           tests of the Dock work, the launchers and what a folder holds
   Support.swift             the Dock and folder directory the tests use
   *Tests.swift              tests of the shared files (shared)
   MemoryDefaults.swift      settings kept in memory for those tests (shared)

@@ -1,8 +1,8 @@
-import Foundation
+import AppKit
 import Testing
 
-/// The Dock queue, the launchers and adding apps, against the Dock in `Support.swift`. One test
-/// at a time: they share that Dock, one directory and `DockController.shared`.
+/// The Dock queue, the launchers and what a folder holds, against the Dock in `Support.swift`. One
+/// test at a time: they share that Dock, one directory and `DockController.shared`.
 @Suite(.serialized)
 final class DockTests {
     private let store: FolderStore
@@ -154,6 +154,21 @@ final class DockTests {
         #expect(TestDock.deadTiles == [], "the next restart deleted the launcher of a tile still there")
     }
 
+    /// Entries written before the address was encoded, and the folder itself, which the first
+    /// release put in the Dock.
+    @Test(arguments: [".launchers/Dev #1.app", ".launchers/Dev%20#1.app", ".launchers/Dev #1.app/", "Dev #1/", "Dev%20#1/"])
+    func aTileFromAnOlderVersionIsTheFolders(entry: String) async throws {
+        try await addFolder("Dev #1", inDock: false)
+        TestDock.addTile(url: "file://" + SystemAccess.applicationSupport.fileSystemPath + "/DockFolders/" + entry)
+        store.reload()
+        #expect(try folder("Dev #1").isInDock)
+
+        store.toggleDock(for: try folder("Dev #1"))
+        try await settle()
+        #expect(TestDock.sections["persistent-apps"]?.isEmpty == true)
+        #expect(try !folder("Dev #1").isInDock)
+    }
+
     // MARK: - Adding apps
 
     private static let disk = SystemAccess.applicationSupport.appending(path: "Disk", directoryHint: .isDirectory)
@@ -171,13 +186,14 @@ final class DockTests {
         return try folder(name).apps.map { AppDiscovery.identityPath(of: $0.url).replacing(root, with: "") }
     }
 
-    private var listChanges = 0
+    private var changes = 0
 
-    private func countListChanges() {
-        withObservationTracking { _ = store.folders } onChange: {
+    /// Counts every change to what `read` reads from the store.
+    private func countChanges(to read: @escaping @MainActor () -> Void) {
+        withObservationTracking(read) {
             MainActor.assumeIsolated {
-                self.listChanges += 1
-                self.countListChanges()
+                self.changes += 1
+                self.countChanges(to: read)
             }
         }
     }
@@ -258,12 +274,163 @@ final class DockTests {
     @Test func manyAppsAreReadBackOnce() async throws {
         try await addFolder("Dev")
         let picked = try ["Alpha.app", "Beta.app", "Gamma.app"].map(makeApp)
-        countListChanges()
+        countChanges { _ = self.store.folders }
         #expect(store.addApps(to: try folder("Dev"), appURLs: picked).isEmpty)
-        #expect(listChanges == 1)
+        #expect(changes == 1)
         try await settle()
         #expect(try apps(in: "Dev") == ["Alpha.app", "Beta.app", "Gamma.app"])
         #expect(TestDock.restarts == 2)
+    }
+
+    /// They landed as the disk lists them, and an app added back went to its place from before.
+    @Test func newAppsGoLastInAnArrangedFolder() async throws {
+        try await addFolder("Dev", inDock: false)
+        func add(_ names: String...) throws {
+            let apps = try names.map { try makeApp("\($0).app") }
+            #expect(store.addApps(to: try folder("Dev"), appURLs: apps).isEmpty)
+        }
+        try add("Alpha", "Zulu")
+        try add("Beta")
+        #expect(try names(in: "Dev") == ["Alpha", "Beta", "Zulu"], "by name until it is arranged")
+
+        store.reorderApps(in: try folder("Dev"), to: try folder("Dev").apps.reversed())
+        try add("Delta", "Epsilon", "Gamma")
+        try #require(try namesOnDisk(in: "Dev").filter(["Delta", "Epsilon", "Gamma"].contains) != ["Delta", "Epsilon", "Gamma"])
+        #expect(try names(in: "Dev") == ["Zulu", "Beta", "Alpha", "Delta", "Epsilon", "Gamma"])
+
+        try store.removeApp(from: try folder("Dev"), app: try folder("Dev").apps[1])
+        try add("Beta")
+        #expect(try names(in: "Dev") == ["Zulu", "Alpha", "Delta", "Epsilon", "Gamma", "Beta"])
+    }
+
+    // MARK: - The same in the list, the popup and the Dock icon
+
+    private func names(in name: String) throws -> [String] {
+        try folder(name).apps.map(\.name)
+    }
+
+    /// The apps as the disk lists them, which is no order to show them in.
+    private func namesOnDisk(in name: String) throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: folder(name).url.fileSystemPath)
+            .filter { $0.hasSuffix(".app") }.map { String($0.dropLast(4)) }
+    }
+
+    /// Colours that tell the apps on a drawn icon apart.
+    private static let paints: [String: [UInt8]] = [
+        "Alpha": [255, 0, 0], "Beta": [0, 255, 0], "Delta": [0, 0, 255], "Gamma": [255, 255, 0], "Zulu": [0, 255, 255],
+    ]
+
+    /// An app with a flat colour for an icon, set as the Finder sets one.
+    private func makePaintedApp(_ name: String) throws -> URL {
+        let app = try makeApp("\(name).app")
+        let paint = try #require(Self.paints[name]).map { CGFloat($0) / 255 }
+        let sRGB = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        let canvas = try #require(CGContext(data: nil, width: 32, height: 32, bitsPerComponent: 8, bytesPerRow: 0,
+                                            space: sRGB, bitmapInfo: CGBitmapInfo(alpha: .premultipliedLast)))
+        canvas.setFillColor(CGColor(srgbRed: paint[0], green: paint[1], blue: paint[2], alpha: 1))
+        canvas.fill(CGRect(x: 0, y: 0, width: 32, height: 32))
+        let icon = NSImage(cgImage: try #require(canvas.makeImage()), size: .zero)
+        #expect(NSWorkspace.shared.setIcon(icon, forFile: app.fileSystemPath))
+        return app
+    }
+
+    /// The apps on the Dock icon of a folder with two per row and four per page, row by row.
+    private func namesOnIcon(of name: String) throws -> [String] {
+        let icon = try #require(IconGenerator.renderIcon(for: try folder(name).url))
+        let pixels = try #require(icon.dataProvider?.data as Data?)
+        return [(307, 307), (717, 307), (307, 717), (717, 717)].compactMap { x, y in
+            let start = y * icon.bytesPerRow + x * 4
+            let colour = pixels[start..<start + 3]
+            if colour.allSatisfy({ $0 == 30 }) { return nil }
+            return Self.paints.first { zip($0.value, colour).allSatisfy { abs(Int($0) - Int($1)) < 60 } }?.key ?? "unknown"
+        }
+    }
+
+    /// A folder never arranged had its apps drawn as the disk lists them, so its Dock icon
+    /// showed other apps than the first page of its popup.
+    @Test func theDockIconShowsTheFirstPage() async throws {
+        let dev = try await addFolder("Dev", inDock: false)
+        store.saveGridConfig(for: dev, config: GridConfig(columns: 2, itemsPerPage: 4))
+        #expect(store.addApps(to: dev, appURLs: try Self.paints.keys.map(makePaintedApp)).isEmpty)
+        try #require(try namesOnDisk(in: "Dev") != Self.paints.keys.sorted())
+        #expect(try names(in: "Dev") == ["Alpha", "Beta", "Delta", "Gamma", "Zulu"])
+        #expect(try namesOnIcon(of: "Dev") == ["Alpha", "Beta", "Delta", "Gamma"])
+
+        store.reorderApps(in: try folder("Dev"), to: try folder("Dev").apps.reversed())
+        #expect(try namesOnIcon(of: "Dev") == ["Zulu", "Gamma", "Delta", "Beta"])
+    }
+
+    /// An alias to an app that is gone and a second link to one app show nothing. The list left
+    /// the alias out, the icon drew a blank for it.
+    @Test func linksMadeInTheFinderShowTheSameEverywhere() async throws {
+        let dev = try await addFolder("Dev", inDock: false)
+        store.saveGridConfig(for: dev, config: GridConfig(columns: 2, itemsPerPage: 4))
+        let apps = try ["Alpha", "Beta", "Gamma"].map(makePaintedApp)
+        #expect(store.addApps(to: dev, appURLs: apps).isEmpty)
+        try FileManager.default.createSymbolicLink(at: dev.url.appending(path: "Alpha 2.app"), withDestinationURL: apps[0])
+        let gone = try makeApp("Gone.app")
+        try URL.writeBookmarkData(try gone.bookmarkData(options: .suitableForBookmarkFile), to: dev.url.appending(path: "Gone.app"))
+        try FileManager.default.removeItem(at: gone)
+
+        store.reload()
+        #expect(try names(in: "Dev") == ["Alpha", "Beta", "Gamma"])
+        #expect(try namesOnIcon(of: "Dev") == ["Alpha", "Beta", "Gamma"])
+
+        // Once the folder is arranged, a new link goes last.
+        store.reorderApps(in: try folder("Dev"), to: try folder("Dev").apps.reversed())
+        try FileManager.default.createSymbolicLink(at: dev.url.appending(path: "Delta.app"), withDestinationURL: try makePaintedApp("Delta"))
+        store.reload()
+        #expect(try names(in: "Dev") == ["Gamma", "Beta", "Alpha", "Delta"])
+        #expect(try namesOnIcon(of: "Dev") == ["Gamma", "Beta", "Alpha", "Delta"])
+    }
+
+    /// The popup drew an updated app's new icon while the window kept the old one.
+    @Test func anUpdatedAppGetsItsNewIconInTheList() async throws {
+        let app = try makeApp("Alpha.app/Contents").deletingLastPathComponent()
+        let info = app.appending(path: "Contents/Info.plist")
+        try Data().write(to: info)
+        #expect(store.addApps(to: try await addFolder("Dev", inDock: false), appURLs: [app]).isEmpty)
+        let before = try folder("Dev").apps[0].icon
+        countChanges { _ = self.store.folders }
+        store.reload()
+        #expect(changes == 0, "nothing is new")
+
+        try FileManager.default.setAttributes([.modificationDate: Date.now + 60], ofItemAtPath: info.fileSystemPath)
+        store.reload()
+        #expect(changes == 1)
+        #expect(try folder("Dev").apps[0].icon !== before)
+
+        store.refreshAll()
+        #expect(changes == 2)
+        try await settle()
+    }
+
+    /// Reset app names in the sidebar came and went only when something else redrew it.
+    @Test func theFirstTypedNameAndTheLastAreNoticed() async throws {
+        let dev = try await addFolder("Dev", inDock: false)
+        countChanges { _ = self.store.hasAnyCustomLabels() }
+        store.saveLabel(for: dev, appFilename: "Alpha.app", label: "Mine")
+        #expect(changes == 1)
+        #expect(store.hasAnyCustomLabels())
+
+        store.saveLabel(for: dev, appFilename: "Alpha.app", label: nil)
+        #expect(changes == 2)
+        #expect(!store.hasAnyCustomLabels())
+    }
+
+    /// A typed name is no part of the folder list, yet each one read every folder again.
+    @Test func aTypedNameReadsNoFolderAgain() async throws {
+        let dev = try await addFolder("Dev", inDock: false)
+        let work = try await addFolder("Work", inDock: false)
+        let reads = TestDock.reads
+        for folder in [dev, work] { store.saveLabel(for: folder, appFilename: "Alpha.app", label: "Mine") }
+        store.resetAllLabels(for: dev)
+        #expect(DockFoldersPath.loadLabels(in: dev.url) == [:])
+        #expect(DockFoldersPath.loadLabels(in: work.url) == ["Alpha.app": "Mine"])
+
+        store.resetAllLabelsAcrossFolders()
+        #expect(!store.hasAnyCustomLabels())
+        #expect(TestDock.reads == reads)
     }
 
     // MARK: - Launch upkeep
@@ -430,5 +597,11 @@ final class DockTests {
         dock.maintainLaunchers()
         try await settle()
         #expect(TestDock.launchersOnDisk == ["Work.app"])
+
+        // One with other apps only does not.
+        TestDock.addTile(forAppAt: "/System/Applications/Mail.app")
+        dock.maintainLaunchers()
+        try await settle()
+        #expect(TestDock.launchersOnDisk == [])
     }
 }

@@ -8,40 +8,12 @@ nonisolated enum IconGenerator {
     /// Side of the drawing, in pixels.
     private static let canvas = 1024
 
-    /// The folder's icon as a 1024 by 1024 sRGB bitmap, its apps in the order of
-    /// `.apporder`. Nil when the folder cannot be read.
+    /// The first page of the folder as a 1024 by 1024 sRGB bitmap. Nil when the folder cannot be read.
     static func renderIcon(for folderURL: URL) -> CGImage? {
-        let fm = FileManager.default
-        guard let contents = try? fm.contentsOfDirectory(
-            at: folderURL,
-            includingPropertiesForKeys: nil,
-            options: [.skipsHiddenFiles]
-        ) else { return nil }
-
-        let gridConfig = DockFoldersPath.loadGridConfig(in: folderURL)
-        let columns = gridConfig.columns
-        let itemsPerPage = gridConfig.itemsPerPage
-
-        var appURLs = contents.filter { $0.pathExtension == "app" }
-
-        let orderFile = folderURL.appending(path: ".apporder", directoryHint: .checkFileSystem)
-        if let data = try? Data(contentsOf: orderFile),
-           let order = try? JSONDecoder().decode([String].self, from: data) {
-            appURLs.sort { a, b in
-                let ai = order.firstIndex(of: a.lastPathComponent) ?? Int.max
-                let bi = order.firstIndex(of: b.lastPathComponent) ?? Int.max
-                return ai < bi
-            }
-        }
-
-        let appIcons = appURLs.prefix(itemsPerPage).map { url -> NSImage in
-            if let resolved = try? URL(resolvingAliasFileAt: url, options: [.withoutUI, .withoutMounting]) {
-                return NSWorkspace.shared.icon(forFile: resolved.fileSystemPath)
-            }
-            return NSWorkspace.shared.icon(forFile: url.resolvingSymlinksInPath().fileSystemPath)
-        }
-
-        return drawIcon(appIcons: Array(appIcons), columns: columns)
+        guard let apps = DockFoldersPath.apps(in: folderURL) else { return nil }
+        let grid = DockFoldersPath.loadGridConfig(in: folderURL)
+        let icons = apps.prefix(grid.itemsPerPage).map { NSWorkspace.shared.icon(forFile: $0.app.fileSystemPath) }
+        return drawIcon(appIcons: icons, columns: grid.columns)
     }
 
     /// Draws the folder's icon once and puts it on the folder in Finder and, with

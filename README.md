@@ -101,7 +101,8 @@ a DockFolder.
 
 macOS remembers this grant against the app's code signature. DockFolders ships signed with a
 stable self-signed certificate specifically so the grant survives updates; reinstalling a newer
-build does not make you re-tick the box.
+build does not make you re-tick the box. The app is signed with the hardened runtime, so other
+programs cannot load their code into it and use the grant.
 
 ### Removable volumes: asked by macOS, only if you have an external drive
 
@@ -151,8 +152,9 @@ The app also writes here:
 - **`com.apple.dock` preferences**: the app adds its launcher bundles to the Dock's
   `persistent-apps` list. It removes them from there and from `persistent-others`. It never
   changes any other tile.
-- **`/tmp/dockfolders_open`**: a small handoff file. The launcher writes the folder name and the
-  mouse position there and tells the app. The app reads the file and deletes it at once.
+- **`dockfolders_open` in your own temporary folder** (`$TMPDIR`): a small handoff file. The
+  launcher writes the folder name and the mouse position there and tells the app. The app reads the
+  file and deletes it at once. Other users of the Mac cannot read it.
 - **`~/Library/Caches/com.dockfolders.app`** and **`~/Library/HTTPStorages/com.dockfolders.app`**:
   macOS keeps GitHub's last answer to the update check here, and notes about the connection.
 
@@ -240,18 +242,18 @@ toolchain and every control in the app is a generation behind.
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild -project DockFolders/DockFolders.xcodeproj -scheme DockFolders -configuration Release build
 ```
 
-Two build phases matter:
+The build phase **Build mousepos Helper** compiles `MouseLocation/main.swift` into
+`Contents/MacOS/mousepos` and signs it. Every launcher bundle the app makes has a copy of this
+binary as its executable. The binary captures the mouse position, writes the handoff file and
+signals the app, all in one process, which keeps a Dock click fast. The helper is compiled at build
+time on purpose. On the user's Mac that would need `swiftc`, and on a Mac without Xcode `swiftc`
+opens the "Install Command Line Developer Tools" dialog.
 
-- **Build mousepos Helper** compiles `MouseLocation/main.swift` into `Contents/MacOS/mousepos`.
-  A copy of this binary is the executable inside every generated launcher bundle: it captures the
-  mouse position, writes the handoff file and signals the app, all in one process, which is what
-  keeps a Dock click fast. It is compiled here, at build time, on purpose: compiling it on the
-  user's Mac would need `swiftc`, which is an xcode-select shim that pops the "Install Command
-  Line Developer Tools" dialog on a machine without Xcode.
-- **Code Sign** signs the bundle with the self-signed `Imperator Dev` identity. That identity
-  is what makes the Accessibility grant survive an update. The build stops with an error if the
-  identity is not in your keychain. [CLAUDE.md](CLAUDE.md#code-signing-certificate-one-time-per-mac)
-  shows how to make it, once per Mac.
+Xcode signs the app around it. Both use the self-signed `Imperator Dev` identity, which is what
+makes the Accessibility grant survive an update. The build stops with an error if the identity is
+not in your keychain. [CLAUDE.md](CLAUDE.md#code-signing-certificate-one-time-per-mac) shows how to
+make it, once per Mac. Only a Release build has the hardened runtime. With this kind of certificate a
+Debug build could not load its own debug library under it.
 
 Run the tests:
 

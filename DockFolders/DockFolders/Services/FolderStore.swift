@@ -177,9 +177,10 @@ final class FolderStore {
         }
     }
 
-    /// Load a single folder by name without reloading the entire store.
-    /// Used by the popup path for faster display.
+    /// The folder with this name on disk, for a popup whose folder is not in the list. The name comes
+    /// from the launcher's file, so one that leads out of the app's directory is refused.
     func loadFolder(named name: String) -> DockFolder? {
+        guard (try? FolderNameError.check(name)) != nil else { return nil }
         let folderURL = Self.baseURL.appending(path: name, directoryHint: .checkFileSystem)
         guard fm.fileExists(atPath: folderURL.fileSystemPath) else { return nil }
         let apps = loadApps(in: folderURL)

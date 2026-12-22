@@ -169,6 +169,29 @@ final class DockTests {
         #expect(try !folder("Dev #1").isInDock)
     }
 
+    // MARK: - Names
+
+    /// A leading dot hides a folder from the list, and a slash leads out of the app's own directory.
+    @Test(arguments: [".hidden", ".", "..", "a/b", "../outside", "/"])
+    func aNameThatIsNoFolderOfTheAppsIsRefused(name: String) async throws {
+        let dev = try await addFolder("Dev", inDock: false)
+        #expect(throws: FolderNameError.self) { try store.createFolder(name: name) }
+        #expect(throws: FolderNameError.self) { try store.renameFolder(dev, to: name) }
+        #expect(store.folders == [dev])
+    }
+
+    /// The name of the folder to open comes from a file, written by a launcher or by anything else.
+    @Test func onlyTheAppsOwnFoldersOpen() async throws {
+        try await addFolder("Dev", inDock: false)
+        let outside = SystemAccess.applicationSupport.appending(path: "outside")
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: false)
+        #expect(store.loadFolder(named: "Dev")?.name == "Dev")
+        for name in ["../outside", "Dev/../../outside", ".launchers", ".."] {
+            try #require(FileManager.default.fileExists(atPath: DockFoldersPath.baseURL.fileSystemPath + "/" + name))
+            #expect(store.loadFolder(named: name) == nil, "\(name)")
+        }
+    }
+
     // MARK: - Adding apps
 
     private static let disk = SystemAccess.applicationSupport.appending(path: "Disk", directoryHint: .isDirectory)

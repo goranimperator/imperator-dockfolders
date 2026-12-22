@@ -282,7 +282,6 @@
 				D10001 /* Frameworks */,
 				D10003 /* Resources */,
 				D10005 /* Build mousepos Helper */,
-				D10004 /* Code Sign */,
 			);
 			buildRules = (
 			);
@@ -365,22 +364,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "# Compile the mouse-position helper here, on the dev Mac, and ship it\n# inside the bundle. Compiling it at runtime would need swiftc, which is an\n# xcode-select shim -- on a Mac without developer tools it pops the\n# \"Install Command Line Developer Tools\" dialog at users.\nset -e\nmkdir -p \"${DERIVED_FILE_DIR}\"\nSLICES=\"\"\nfor ARCH in ${ARCHS}; do\n  swiftc -O -target \"${ARCH}-apple-macos${MACOSX_DEPLOYMENT_TARGET}\" \\\n    -o \"${DERIVED_FILE_DIR}/mousepos-${ARCH}\" \"${SRCROOT}/../MouseLocation/main.swift\"\n  SLICES=\"${SLICES} ${DERIVED_FILE_DIR}/mousepos-${ARCH}\"\ndone\nOUT=\"${BUILT_PRODUCTS_DIR}/${PRODUCT_NAME}.app/Contents/MacOS/mousepos\"\nmkdir -p \"$(dirname \"${OUT}\")\"\nlipo -create ${SLICES} -output \"${OUT}\"\n";
-		};
-		D10004 /* Code Sign */ = {
-			isa = PBXShellScriptBuildPhase;
-			alwaysOutOfDate = 1;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			inputPaths = (
-			);
-			name = "Code Sign";
-			outputPaths = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/sh;
-			shellScript = "codesign --sign \"Imperator Dev\" --force --deep \"${BUILT_PRODUCTS_DIR}/${PRODUCT_NAME}.app\"\n";
+			shellScript = "# Compile the mouse-position helper here, on the dev Mac, and ship it\n# inside the bundle. Compiling it at runtime would need swiftc, which is an\n# xcode-select shim -- on a Mac without developer tools it pops the\n# \"Install Command Line Developer Tools\" dialog at users.\nset -e\nmkdir -p \"${DERIVED_FILE_DIR}\"\nSLICES=\"\"\nfor ARCH in ${ARCHS}; do\n  swiftc -O -target \"${ARCH}-apple-macos${MACOSX_DEPLOYMENT_TARGET}\" \\\n    -o \"${DERIVED_FILE_DIR}/mousepos-${ARCH}\" \"${SRCROOT}/../MouseLocation/main.swift\"\n  SLICES=\"${SLICES} ${DERIVED_FILE_DIR}/mousepos-${ARCH}\"\ndone\nOUT=\"${BUILT_PRODUCTS_DIR}/${PRODUCT_NAME}.app/Contents/MacOS/mousepos\"\nmkdir -p \"$(dirname \"${OUT}\")\"\nlipo -create ${SLICES} -output \"${OUT}\"\n# Signed here, because Xcode signs the app around it and not what is in it.\ncodesign --force --options runtime --sign \"${CODE_SIGN_IDENTITY}\" \"${OUT}\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -551,12 +535,13 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = DockFolders/DockFolders.entitlements;
 				CODE_SIGN_IDENTITY = "Imperator Dev";
+				CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO;
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 138;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_APP_SANDBOX = NO;
-				ENABLE_HARDENED_RUNTIME = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = DockFolders/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Imperator DockFolders";

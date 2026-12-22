@@ -24,7 +24,29 @@ cp -R ~/Library/Developer/Xcode/DerivedData/DockFolders-*/Build/Products/Release
 open "/Applications/Imperator DockFolders.app"
 ```
 
-The build phase runs `codesign --sign "Imperator Dev" --force --deep` automatically. `PRODUCT_NAME`, `CFBundleDisplayName`, the window title, and the runtime process name (set via `ProcessInfo.processInfo.processName = ...` in `applicationWillFinishLaunching`, brandbook 15.2) are all `Imperator DockFolders`. The launcher helper checks for the app by bundle identifier: if you ever rename the product or bundle id, also patch `MouseLocation/main.swift`.
+`PRODUCT_NAME`, `CFBundleDisplayName`, the window title, and the runtime process name (set via `ProcessInfo.processInfo.processName = ...` in `applicationWillFinishLaunching`, brandbook 15.2) are all `Imperator DockFolders`. The launcher helper checks for the app by bundle identifier: if you ever rename the product or bundle id, also patch `MouseLocation/main.swift`.
+
+### Signing
+
+The Build mousepos Helper phase signs the helper, and Xcode signs the app around it, last and without
+`--deep`. Both use "Imperator Dev". `make dist` signs all of it once more, since it writes the version
+into Info.plist. A Release build has two things more (2026-12-22), and `make verify` stops without them:
+
+- **The hardened runtime** (`ENABLE_HARDENED_RUNTIME`, and `--options runtime` where `codesign` is
+  called by hand). Without it any program of the same user could start the app with a library of its
+  own inside, and the app has Accessibility.
+- **No `com.apple.security.get-task-allow`** (`CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO`). Xcode puts it
+  in Release builds too, and with it any program could take over the running app.
+
+Both were tried on test programs. Debug has neither: Xcode's debugger needs the entitlement, and under
+the hardened runtime a self-signed app cannot load its own debug library. The helper is signed the
+same way in both, so switching between them rebuilds no launcher. To look at a build:
+
+```bash
+codesign -dvv --entitlements - "/Applications/Imperator DockFolders.app" 2>&1 | grep -E "flags|get-task-allow"
+```
+
+Expect one line, with `flags=0x10000(runtime)` in it.
 
 ### Tests
 
@@ -134,7 +156,9 @@ chain spawned four processes per click and roughly doubled click-to-popup):
 1. Derives the folder name from its own bundle path (`.../<Name>.app/Contents/MacOS/launch`),
    so the identical binary is copied verbatim into every launcher bundle.
 2. Captures the mouse position via `CGEvent` and writes `folder name + x + y` to
-   `/tmp/dockfolders_open`.
+   `dockfolders_open` in the user's own temporary directory. Until 2026-12-22 the file was in `/tmp`,
+   where another user's file could be in the way, and where a second user's app could read the click
+   too, since Darwin notifications reach every user on the Mac (not tried with two users).
 3. App already running (`NSRunningApplication` check): posts Darwin notification
    `com.dockfolders.open` via `CFNotificationCenterPostNotification`; `AppDelegate` listens via
    `CFNotificationCenterGetDarwinNotifyCenter()` and opens the popup.
@@ -145,15 +169,18 @@ chain spawned four processes per click and roughly doubled click-to-popup):
    click after login produced no popup; the launch-time file check is what makes the cold path
    deterministic. Do not reintroduce a notify-after-start into the helper.
 
-If the bundle identifier `com.dockfolders.app` ever changes, update `MouseLocation/main.swift`.
+The name in the file is only trusted as the name of a folder of the app's own: `loadFolder(named:)`
+refuses what `FolderNameError` refuses, a leading dot or a slash.
+
+If the bundle identifier `com.dockfolders.app` ever changes, update `MouseLocation/main.swift`. Any
+change to that file's code changes the helper's CDHash: every launcher is rebuilt at the next launch,
+and the Dock restarts once, on every user's Mac. So change it only for a reason, and all at once.
 
 The helper is compiled by the **Build mousepos Helper** build phase from `MouseLocation/main.swift`
 into `Contents/MacOS/mousepos`; `LauncherGenerator.generateLauncher()` copies it into each launcher
 bundle as `launch`. Versions before 2026-12-21 also mirrored it to `.launchers/mousepos` for
 launcher scripts older than 1.0.1; the launch upkeep rebuilds every such script (it is not signed
-code), so the mirror went and the upkeep deletes the old copy. Run outside a bundle the helper still
-prints `x\ny` on stdout, the old script contract: that branch is dead but stays, because removing it
-changes the helper's CDHash and rebuilds every launcher, with a Dock restart, for every user. The
+code), so the mirror went and the upkeep deletes the old copy. The
 upkeep also deletes the launcher of a folder with no tile in the Dock, unless the Dock's list reads
 empty.
 

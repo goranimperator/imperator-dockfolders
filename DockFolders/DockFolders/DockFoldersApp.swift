@@ -82,17 +82,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         mainWindow = nil
     }
 
-    func application(_ application: NSApplication, open urls: [URL]) {
-        for url in urls {
-            guard url.scheme == "dockfolders", url.host(percentEncoded: false) == "open" else { continue }
-            // `pathComponents` is already decoded: decoding again turned a name
-            // holding a literal "%41" into "A".
-            let name = url.pathComponents.dropFirst().joined(separator: "/")
-            guard !name.isEmpty else { continue }
-            openFolderPopup(named: name)
-        }
-    }
-
     func showMainWindow() {
         if let w = mainWindow, w.isVisible {
             w.makeKeyAndOrderFront(nil)
@@ -179,15 +168,20 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
+    /// Where a launcher leaves the folder's name and the pointer (`MouseLocation/main.swift`): the
+    /// user's own temporary directory. In /tmp another user's file could be in the way, or be read.
+    private static let handoffPath = FileManager.default.temporaryDirectory
+        .appending(path: "dockfolders_open", directoryHint: .notDirectory).fileSystemPath
+
     /// Consume a handoff the launcher wrote while we were still starting up.
     /// Darwin notifications are not queued: a launcher that starts the app and
     /// posts immediately loses the notification if it lands before
     /// setupDarwinListener() has run, which left the first Dock click after
-    /// login without a popup. The launcher script therefore no longer waits and
-    /// notifies on a cold start -- it writes the handoff file, starts the app,
+    /// login without a popup. The launcher therefore no longer waits and
+    /// notifies on a cold start: it writes the handoff file, starts the app,
     /// and this reads it as soon as the listener is in place.
     private func consumePendingHandoff() {
-        let path = "/tmp/dockfolders_open"
+        let path = Self.handoffPath
         guard let mtime = (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date else { return }
         // Only act on a fresh click; a stale file from an old crashed click
         // must not pop a folder when the app is launched manually later.
@@ -199,7 +193,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func handleDarwinNotification() {
-        let path = "/tmp/dockfolders_open"
+        let path = Self.handoffPath
         guard let content = try? String(contentsOf: URL(filePath: path), encoding: .utf8) else { return }
         try? FileManager.default.removeItem(atPath: path)
 

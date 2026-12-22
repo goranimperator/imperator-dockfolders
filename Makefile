@@ -42,10 +42,11 @@ dist: check-version build
 	# Stamp the version into the BUILT bundle, not the source, so a test zip
 	# reports the version it will ship as without dirtying the working tree.
 	# Editing Info.plist breaks the signature, so re-sign after. --deep because
-	# the bundle carries nested code (Contents/MacOS/mousepos).
+	# the bundle carries nested code (Contents/MacOS/mousepos). The hardened
+	# runtime (--options runtime) keeps other programs' code out of the app.
 	/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $(VERSION)" "$(BUNDLE)/Contents/Info.plist"
 	/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $(BUILD_NUMBER)" "$(BUNDLE)/Contents/Info.plist"
-	codesign --force --deep --sign "$(IDENTITY)" "$(BUNDLE)"
+	codesign --force --deep --options runtime --sign "$(IDENTITY)" "$(BUNDLE)"
 	codesign --verify --strict "$(BUNDLE)"
 	ditto -c -k --sequesterRsrc --keepParent "$(BUNDLE)" "$(ZIP)"
 	@echo "Built $(ZIP)"
@@ -79,6 +80,12 @@ verify: check-version
 	test -x "/tmp/relcheck/$(APP_NAME).app/Contents/MacOS/mousepos" || { echo "mousepos helper MISSING from zip"; exit 1; }
 	codesign --verify --strict --verbose=1 "/tmp/relcheck/$(APP_NAME).app"
 	codesign -dvvv "/tmp/relcheck/$(APP_NAME).app" 2>&1 | grep ^Authority
+	@for f in "$(APP_NAME)" mousepos; do \
+		codesign -dvv "/tmp/relcheck/$(APP_NAME).app/Contents/MacOS/$$f" 2>&1 | grep -q "flags=.*runtime" \
+			|| { echo "$$f is signed WITHOUT the hardened runtime"; exit 1; }; \
+	done
+	@! codesign -d --entitlements - "/tmp/relcheck/$(APP_NAME).app" 2>&1 | grep -q get-task-allow \
+		|| { echo "get-task-allow is set: any program could take the app over"; exit 1; }
 
 clean:
 	rm -rf $(DERIVED) $(DIST)

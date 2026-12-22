@@ -5,22 +5,25 @@
 // four process spawns per Dock click became one binary doing the same work
 // in-process, which is what keeps click-to-popup fast.
 //
-// Behavior (identical contract to the old script):
+// Behavior:
 //   1. Capture the mouse position via CGEvent.
-//   2. Write "<folder name>\n<x>\n<y>" to /tmp/dockfolders_open.
+//   2. Write "<folder name>\n<x>\n<y>" to dockfolders_open in the user's own
+//      temporary directory.
 //   3. App running: post the Darwin notification com.dockfolders.open.
-//      App not running: launch it in the background WITHOUT notifying --
+//      App not running: launch it in the background WITHOUT notifying:
 //      Darwin notifications are not queued, so the app consumes the handoff
 //      file itself at launch (consumePendingHandoff in the main app).
 //
 // The folder name is derived from the bundle this binary runs inside
 // (.../<FolderName>.app/Contents/MacOS/launch), so one identical binary
 // serves every launcher bundle.
+//
+// Every change to this code rebuilds all launchers at the app's next launch,
+// and the Dock restarts once for it, on every user's Mac.
 
 import AppKit
 
 let appBundleID = "com.dockfolders.app"
-let mainAppProcessName = "Imperator DockFolders"
 
 // Mouse position, top-left origin (the app converts to AppKit coordinates).
 let location = CGEvent(source: nil)?.location ?? .zero
@@ -32,16 +35,12 @@ let bundleURL = execURL            // .../<Name>.app/Contents/MacOS/launch
     .deletingLastPathComponent()   // Contents
     .deletingLastPathComponent()   // <Name>.app
 let folderName = bundleURL.deletingPathExtension().lastPathComponent
-guard !folderName.isEmpty, bundleURL.pathExtension == "app" else {
-    // Not running inside a launcher bundle: this is the copy mirrored to
-    // .launchers/mousepos, which pre-1.0.1 launcher scripts exec expecting
-    // the mouse position on stdout ("x\ny"). Honor that contract.
-    print(String(format: "%.0f", location.x))
-    print(String(format: "%.0f", location.y))
-    exit(0)
-}
+// Anywhere but in a launcher there is no folder to open.
+guard !folderName.isEmpty, bundleURL.pathExtension == "app" else { exit(1) }
+
 let handoff = String(format: "%@\n%.0f\n%.0f", folderName, location.x, location.y)
-try? handoff.write(toFile: "/tmp/dockfolders_open", atomically: true, encoding: .utf8)
+let handoffFile = FileManager.default.temporaryDirectory.appending(path: "dockfolders_open", directoryHint: .notDirectory)
+try? handoff.write(to: handoffFile, atomically: true, encoding: .utf8)
 
 let running = !NSRunningApplication.runningApplications(withBundleIdentifier: appBundleID).isEmpty
 

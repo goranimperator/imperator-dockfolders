@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// The tests' own `SystemAccess`. The app's (`Services/SystemAccess.swift`) is not
@@ -8,6 +9,16 @@ enum SystemAccess {
 
     /// Any signed program stands in for the launcher helper: nothing runs it.
     nonisolated static let launcherHelper: URL? = URL(filePath: "/usr/bin/true")
+
+    static var hasAccessibility = false
+    static var tapsAskedFor = 0
+
+    /// No test hears the mouse: every tap is refused.
+    static func mouseTap(for types: [CGEventType], _ callback: @escaping CGEventTapCallBack,
+                         _ listener: UnsafeMutableRawPointer) -> CFMachPort? {
+        tapsAskedFor += 1
+        return nil
+    }
 
     static func dockSection(_ section: String) -> [[String: Any]] {
         TestDock.reads += 1

@@ -1,8 +1,9 @@
+import ApplicationServices
 import Foundation
 
 /// The parts of the system a test must never reach: the directory the folders
-/// live in, the Dock's list, the command-line tools that change the Dock, and the
-/// launcher helper in the app's bundle.
+/// live in, the Dock's list, the command-line tools that change the Dock, the
+/// launcher helper in the app's bundle, and the mouse events of every app.
 ///
 /// One file, because the test target leaves it out and has its own version
 /// (`DockFoldersTests/Support.swift`). A test can then never reach the real Dock
@@ -14,6 +15,15 @@ enum SystemAccess {
     /// The helper the "Build mousepos Helper" phase puts beside the app's binary.
     nonisolated static var launcherHelper: URL? {
         Bundle.main.url(forAuxiliaryExecutable: "mousepos")
+    }
+
+    static var hasAccessibility: Bool { AXIsProcessTrusted() }
+
+    /// An event tap for the mouse in every app, one that can keep an event. Nil without Accessibility.
+    static func mouseTap(for types: [CGEventType], _ callback: @escaping CGEventTapCallBack,
+                         _ listener: UnsafeMutableRawPointer) -> CFMachPort? {
+        CGEvent.tapCreate(tap: .cgSessionEventTap, place: .tailAppendEventTap, options: .defaultTap,
+                          eventsOfInterest: types.reduce(0) { $0 | 1 << $1.rawValue }, callback: callback, userInfo: listener)
     }
 
     /// One section of the Dock's own list, `persistent-apps` or `persistent-others`.

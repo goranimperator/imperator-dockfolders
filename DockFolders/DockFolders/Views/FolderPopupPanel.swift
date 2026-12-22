@@ -198,6 +198,8 @@ class FolderPopupController {
     /// The last dismiss came from a mouse-down whose button is still held.
     private var dismissedByHeldPress = false
     private var lastShowTime: ContinuousClock.Instant?
+    /// The same moment on the clock of `CGEvent.timestamp`.
+    private var shownAt: UInt64 = 0
     private var currentPanelWidth: CGFloat = 0
     /// The screen the popup opened on: the one holding the Dock icon that was
     /// clicked. Never `NSScreen.main`, which is the screen with the key window
@@ -220,12 +222,17 @@ class FolderPopupController {
         return NSScreen.screens.first { $0.frame.contains(point) }
     }
 
-    /// Dismissal for clicks outside the popup. Fed mouse-downs by the app-wide
-    /// event tap in AppDelegate (an NSEvent global monitor cannot see clicks in
-    /// the app's own windows nor synthetic events; the tap sees everything, so
-    /// clicks inside the panel are filtered here by frame).
-    func handleGlobalMouseDown(screenPoint: NSPoint) {
+    /// Dismissal for clicks outside the popup. Fed mouse-downs by
+    /// `DockClickListener` (an NSEvent global monitor cannot see clicks in
+    /// the app's own windows nor synthetic events; an event tap sees everything,
+    /// so clicks inside the panel are filtered here by frame). `time` is
+    /// `CGEvent.timestamp`.
+    func handleMouseDown(screenPoint: NSPoint, at time: UInt64) {
         guard let panel, panel.isVisible else { return }
+        // Nothing waits for this, so when the app is busy the launcher's notice can overtake the press
+        // of the same click. That press must not close the popup it opened. Five seconds, so that a
+        // clock that differs could not make the popup deaf.
+        if time < shownAt, shownAt - time < 5_000_000_000 { return }
         if !panel.frame.insetBy(dx: -1, dy: -1).contains(screenPoint) {
             dismiss()
             dismissedByHeldPress = true
@@ -384,6 +391,7 @@ class FolderPopupController {
         currentFolderName = folder.name
         currentPanelWidth = panelWidth
         lastShowTime = .now
+        shownAt = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
         self.panel = panel
 
         // Bitmaps for the icons this popup could not draw from one yet: a new

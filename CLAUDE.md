@@ -29,15 +29,16 @@ The build phase runs `codesign --sign "Imperator Dev" --force --deep` automatica
 ### Tests
 
 `make test` runs the target `DockFoldersTests` (Swift Testing), which covers the Dock queue, the
-launchers, what a folder holds and the shared files that are not views (see Files shared with MenuBarFolders), all but
+launchers, what a folder holds, what counts as a click on a folder in the Dock and the shared files that are not views (see Files shared with MenuBarFolders), all but
 `LaunchAtLogin`, which would change the real login item. It has no host app and compiles the tested files itself, so `test` neither builds nor starts the app, whose
 launch upkeep works on the real Dock.
 
-The Dock's list, the command-line tools that change it, the application support directory and the
-helper in the bundle are reached through `SystemAccess` (`Services/SystemAccess.swift`) and nowhere
-else in the model. That file is not in the test target. The tests have their own
-`SystemAccess` in `Support.swift`, over a temporary directory and a Dock in memory, so no test can
-restart the Dock or write to the real folders. Keep it that way: no `Process`, `CFPreferences` or
+The Dock's list, the command-line tools that change it, the application support directory, the
+helper in the bundle and the mouse events of every app are reached through `SystemAccess`
+(`Services/SystemAccess.swift`) and nowhere else in the model. That file is not in the test target. The
+tests have their own `SystemAccess` in `Support.swift`, over a temporary directory and a Dock in memory,
+and it refuses every listener, so no test can restart the Dock, write to the real folders or hear the
+mouse. Keep it that way: no `Process`, `CFPreferences` or
 real path in a tested file. The one exception is `AppScan.swift`: it names the folders apps live in
 and only reads them, and its tests search a temporary directory. `AppDiscovery.swift` is in the target
 for `identityPath(of:)` alone: no test may call `installedApps()`, which searches the real folders and
@@ -209,7 +210,7 @@ The background is Liquid Glass, and the rules for it are BrandBook section 24, n
 
 If a macOS update changes how the glass looks, 24.2 says what to check.
 
-- Dismissal: outside mouse-downs fed from the app-wide CGEvent tap (see Popup latency) + local Escape-key monitor. The README promises that the app never sees what is typed in other apps: no global key monitor (there was one until 2026-12-22) and no key events in the tap. `panel.makeKey()` in `show()` is what brings Escape to the local one, so it must stay. The panel has the keyboard also while another app is in front: a probe panel made the same way kept it while a stand-in launcher started and ended beside it (five of five runs, 2026-12-22, with no key pressed). The 200ms pointer check (`checkMouseDismiss`) skips while the mouse button is down, and once a click-and-drag swipe has started (`swipeKeepsOpen`) the popup stays open until the pointer has been back inside, so a swipe released past the panel's side does not close it mid page turn. `dismiss()` drops the content view, the folder's icons and its pager with it, while the panel waits hidden; `show()` builds a fresh hosting view each time. The event-tap fast path only counts a mouse-up as a Dock click if the button went down within 12pt of it, less than 0.4s before, with Control not held: Control-click and a long press open the Dock's own menu and run no launcher, so the popup stays shut. Option-click runs the launcher and stays fast. The tap is not listen-only: a Command-click on a folder's tile, which the Dock would answer by showing the launcher in `.launchers` in the Finder, is taken from the Dock (down, drags and up) and opens the popup on release, as a plain click does (Goran, 2026-12-21). Every other event passes untouched. The Dock menu's own "Show in Finder" still shows the launcher; that menu is the Dock's.
+- Dismissal: outside mouse-downs fed from `DockClickListener` (see Popup latency) + local Escape-key monitor. The README promises that the app never sees what is typed in other apps: no global key monitor (there was one until 2026-12-22) and no key events in a tap. `panel.makeKey()` in `show()` is what brings Escape to the local one, so it must stay. The panel has the keyboard also while another app is in front: a probe panel made the same way kept it while a stand-in launcher started and ended beside it (five of five runs, 2026-12-22, with no key pressed). The 200ms pointer check (`checkMouseDismiss`) skips while the mouse button is down, and once a click-and-drag swipe has started (`swipeKeepsOpen`) the popup stays open until the pointer has been back inside, so a swipe released past the panel's side does not close it mid page turn. `dismiss()` drops the content view, the folder's icons and its pager with it, while the panel waits hidden; `show()` builds a fresh hosting view each time. The fast path only counts a mouse-up as a Dock click (`DockPress.isClick`) if the button went down within 12pt of it, less than 0.4s before, with Control not held: Control-click and a long press open the Dock's own menu and run no launcher, so the popup stays shut. Option-click runs the launcher and stays fast. A Command-click on a folder's tile, which the Dock would answer by showing the launcher in `.launchers` in the Finder, is taken from the Dock (down, drags and up) and opens the popup on release, as a plain click does (Goran, 2026-12-21). Every other event passes untouched. A press from before the popup opened does not close it (`shownAt`): nothing waits for the listener, so a busy app can hear a click after the launcher's notice of the same click. The Dock menu's own "Show in Finder" still shows the launcher; that menu is the Dock's.
 - Paging: trackpad swipe, mouse wheel, page dots, and click-and-drag (ported from MenuBarFolders). An app cell is not a tap gesture: one `DragGesture(minimumDistance: 0)` decides, so a press that never travels launches the app and a swipe that started on an icon never does.
 - Cell width comes from `PopupIconSize` (Settings → Folder panel → Icon sizes, `popupIconSize`: xs 40/60, s 52/72 the default, m 64/88 (the size before sizes existed), l 76/104, xl 88/120 as icon/cell pt, label font 9/10/11/12/13, header font 16/18/20/20/20; `headerGap` under the folder name is measured per size, 3/2/0/-1/-2pt, so the name sits as far from the first row of icon art as from the top edge of the panel, because the art has its own margin inside its frame that grows with the icon; the Settings control is own buttons, not a radio-group `Picker`, which overwrote the stored value when the window opened) and is uniform across the grid so layout stays aligned even when the "Cut app names" setting truncates names: that toggle only changes line count, never cell size. Empty placeholder cells and `pageWidth` use the same width.
 - Custom app labels always render in full (2 lines) regardless of cut mode.
@@ -319,7 +320,10 @@ What runs off the main actor says so with `nonisolated`, and each one is there b
 `@concurrent` function calls it: `DockFoldersPath`, `GridConfig`, `LauncherGenerator` (launch-time
 `maintainLaunchers(for:)`), `AppDiscovery`, `AppScan`, `ExternalDrive` and `VolumeScanSettings`
 (picker scan, drive list), `IconGenerator` and the `rowCount` it uses (icon redraw), the two paths in
-`SystemAccess`, plus the `Shape` types SwiftUI calls off the main actor. Anything that touches
+`SystemAccess`, plus the `Shape` types SwiftUI calls off the main actor. `ClickTaps` and the
+rules it uses (`DockPress`, `TakenClick`, `DockEdge`) run on a thread of their own (see Popup latency).
+Its tap callbacks are static properties for a reason: a closure written inside a main-actor function
+belongs to the main actor, and traps on the thread that calls it. Anything that touches
 `NSApp`, a window or a view stays on the main actor. No code uses `Task.detached`.
 
 Main-thread callbacks enter the main actor without a hop. The `NSApplicationDelegate` methods are
@@ -328,8 +332,7 @@ main-actor, and the launch methods do their work before they return, so
 `applicationDidFinishLaunching` starts. Reopen still shows the main window in a `Task`, after
 AppKit's own reopen handling, the order it has always had. The Darwin
 notification callback (the Darwin center calls back on the main thread, measured for a post from
-the main thread, another thread and another process) and the Dock click event tap (its run loop
-source is on the main run loop) use `MainActor.assumeIsolated`. So does the popup's 200ms pointer
+the main thread, another thread and another process) uses `MainActor.assumeIsolated`. So does the popup's 200ms pointer
 check, a run-loop timer in the `.default` mode. Keep it one: it pauses while AppKit tracks an event
 (an open menu, a live resize), and a `Task.sleep` loop would not. The hourly update tick is the one
 that hops: a `Timer.scheduledTimer` that starts a `Task`, since nothing waits for it. The
@@ -472,7 +475,7 @@ Click-to-popup on the dev Mac:
 | Warm, no Accessibility (launcher path) | ~150-170ms | **101-105ms** |
 | Cold (first click after login) | 1242-1320ms, sometimes never | **375-386ms, deterministic** |
 
-Fast path: a CGEvent tap (`setupDockClickMonitor` in `DockFoldersApp.swift`, not listen-only, see Popup panel) sees the
+Fast path: a CGEvent tap (`DockClickListener`) sees the
 mouse-up, `DockIconLocator.folderTile(at:matching:)` frame-matches it to a Dock tile (cached
 dock-frame gate keeps non-Dock clicks to one rect test; on a miss near a screen's bottom or side
 edge the frame is read again, at most once a second, since the Dock moves, grows and hides without
@@ -481,11 +484,28 @@ LaunchServices. The launcher still spawns and its Darwin notification arrives ~1
 `isEcho(folderName:)` drops it (a visible popup of the same folder under 1s old) before any folder
 lookup or Accessibility call. Popup dismissal for outside clicks is fed
 mouse-downs by the same tap (NSEvent global monitors see neither own-app clicks nor synthetic
-events); clicks inside the panel are filtered by frame in `handleGlobalMouseDown`. The toggle
+events); clicks inside the panel are filtered by frame in `handleMouseDown`. The toggle
 guard in show() is a 0.35s window that is never consumed by the first echo: one physical click
 can echo twice (tap + Darwin notification). A popup closed by the mouse-down of a click on its own
 tile counts as closed from the release (`pressEnded()`), so a click held longer than 0.35s does not
 reopen it.
+
+The tap can keep an event (`.defaultTap`), which takes a Command-click from the Dock, so every app
+waits for its answer. It answers on a thread of its own (`ClickTaps`), and what it heard reaches the
+main thread afterwards, in order. Until 2026-12-22 it answered on the main thread: with the app busy
+for a second, a click in any app took a second. The thread asks the main thread only for a press with
+Command held near a screen edge (`DockEdge`), and lets it go on when the answer takes more than 0.3 s.
+Drags have a tap of their own, on only while a press is taken. A lost release never costs another click
+its own (`TakenClick`). A listen-only tap beside it was tried and taken out: macOS switches one on the
+main thread off when the app has been busy for a second, and tells first at the next click, which is lost.
+
+`startIfAllowed()` makes the taps when the app has Accessibility and does not listen already. It is
+asked at launch, when the app comes forward and after each click that came through the launcher, since
+macOS does not tell when the grant comes. A tap the system switches off is switched on again, and both
+go when the grant is gone (tried with a stand-in for the grant, not with the real one).
+
+To try them without the real Dock or anyone's clicks, make them with `CGEvent.tapCreateForPid` for the
+program's own pid and send events with `postToPid`: that is how all of the above was measured.
 
 NSEvent global monitors do NOT see CGEventPost-synthesized events: only a CGEvent tap does.
 Anything driving the app synthetically (tests) must go through the tap path.

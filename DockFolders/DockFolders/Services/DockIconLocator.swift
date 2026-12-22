@@ -22,10 +22,6 @@ final class DockIconLocator {
 
     private static let dockBundleIdentifier = "com.apple.dock"
 
-    /// How far from a screen's bottom, left or right edge a click can be and
-    /// still be on the Dock: its largest tiles, magnified, with room to spare.
-    private static let dockReach: CGFloat = 300
-
     /// The running Dock and its list of tiles. Whether that Dock has quit
     /// (`isTerminated`) is checked at each use, so a restart is caught whether
     /// or not the workspace posts a notification for the Dock, which is an
@@ -104,7 +100,7 @@ final class DockIconLocator {
     /// Pure math when the point is outside the Dock; inside it, one frame
     /// question per folder tile. Tiles are matched on the file they stand for,
     /// never their title (see `iconCenter(forLauncherNamed:)`).
-    func folderTile(at point: NSPoint, matching names: Set<String>) -> (name: String, center: NSPoint)? {
+    func folderTile(at point: NSPoint, matching names: Set<String>) -> FolderTile? {
         guard AXIsProcessTrusted(), !names.isEmpty, isOverDock(point) else { return nil }
 
         // Kept tiles matched on frame. A systemwide
@@ -121,7 +117,7 @@ final class DockIconLocator {
                 return nil
             }
             if itemFrame.insetBy(dx: -2, dy: -2).contains(point) {
-                return (tile.name, NSPoint(x: itemFrame.midX, y: itemFrame.midY))
+                return FolderTile(name: tile.name, center: NSPoint(x: itemFrame.midX, y: itemFrame.midY))
             }
         }
         return nil
@@ -151,10 +147,7 @@ final class DockIconLocator {
 
     private static func isNearDockEdge(_ point: NSPoint) -> Bool {
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) else { return false }
-        let edges = screen.frame
-        return point.y - edges.minY < dockReach
-            || point.x - edges.minX < dockReach
-            || edges.maxX - point.x < dockReach
+        return DockEdge.isNear(point, of: screen.frame, bottom: screen.frame.minY)
     }
 
     /// The running Dock's list of tiles, found again once that Dock has quit.

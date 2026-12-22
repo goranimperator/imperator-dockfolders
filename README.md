@@ -58,8 +58,7 @@ xattr -dr com.apple.quarantine "/Applications/Imperator DockFolders.app"
    deliberate: a stable signature is what lets macOS keep your Accessibility grant across
    updates.
 
-4. Launch it and grant Accessibility when asked. See below for exactly what that is for. Then quit
-   the app and start it again: quick clicks begin with the first launch after the grant.
+4. Launch it and grant Accessibility when asked. See below for exactly what that is for.
 
 ## Permissions
 
@@ -78,10 +77,12 @@ macOS prompts for this on first launch. The app uses it for your clicks on DockF
   right tile and follow it when the Dock grows. For that it asks the Dock where each tile is, how
   big it is and which file it stands for.
 - It **listens for mouse clicks**, so a DockFolder opens at once (~15ms) and does not wait for
-  macOS to start the launcher (~100ms). It sees left presses, drags and releases, and right
-  presses, in every app. A press outside an open popup closes the popup. The app passes every
-  click on unchanged, with one exception: a Command-click on a DockFolder opens its popup, where
-  the Dock would show the launcher in the Finder.
+  macOS to start the launcher (~100ms). It hears when the left or right mouse button goes down and
+  when the left one comes up, in every app. A press outside an open popup closes the popup.
+- It **keeps a Command-click on a DockFolder** from the Dock, from press to release. The Dock would
+  show the launcher in the Finder, and the app opens the popup instead. All other clicks go on to
+  their apps at once. Only a press with Command held within 300 points of the bottom or a side of a
+  screen, where a Dock can be, waits while the app looks at the Dock, 0.3 seconds at most.
 
 The app never sees what you type in other apps. It does not read other apps' windows, and it does
 not click, type or change anything in them.
@@ -95,7 +96,8 @@ popup then does not follow its tile. It stays open when you click another app in
 Command-click shows the launcher in the Finder. Escape still closes the popup, and so does moving
 the pointer away from it and the Dock.
 
-You can grant it later, or never. Restart the app after you grant it.
+You can grant it later, or never. The app notices when you come back to it, or at your next click on
+a DockFolder.
 
 macOS remembers this grant against the app's code signature. DockFolders ships signed with a
 stable self-signed certificate specifically so the grant survives updates; reinstalling a newer
@@ -272,7 +274,7 @@ pkill -x "Imperator DockFolders"; rm -rf "/Applications/Imperator DockFolders.ap
 
 ```
 DockFolders/DockFolders/
-  DockFoldersApp.swift      app delegate, Dock-click event tap, Darwin listener, popup entry
+  DockFoldersApp.swift      app delegate, Darwin listener, popup entry
   AppIdentity.swift         the app's name and GitHub repo, for the shared files that need them
   Models/
     DockFolder.swift        one folder: apps, grid config, whether it is in the Dock
@@ -280,6 +282,7 @@ DockFolders/DockFolders/
   Services/
     FolderStore.swift       disk is the source of truth; every mutation writes through
     DockController.swift    reads/writes com.apple.dock persistent-apps
+    DockClickListener.swift hears the clicks on the folders in the Dock
     LauncherGenerator.swift generates the launcher .app bundles
     IconGenerator.swift     renders the 1024x1024 folder icons
     AppDiscovery.swift      the apps the picker lists
@@ -318,6 +321,7 @@ DockFolders/DockFolders/
   Resources/                AppIcon.icns, asset catalog
 DockFolders/DockFoldersTests/
   DockTests.swift           tests of the Dock work, the launchers and what a folder holds
+  DockClickTests.swift      tests of what counts as a click on a folder in the Dock
   Support.swift             the Dock and folder directory the tests use
   *Tests.swift              tests of the shared files (shared)
   MemoryDefaults.swift      settings kept in memory for those tests (shared)

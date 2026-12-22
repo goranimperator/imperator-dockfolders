@@ -20,6 +20,7 @@
 		045192303617911728008093 /* DockIconLocator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 680012750185738315463007 /* DockIconLocator.swift */; };
 		A10022 /* IconGenerator.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10022; };
 		A10023 /* AppDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10023; };
+		A10024 /* DockClickListener.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10024; };
 		A10050 /* UpdateChecker.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10050; };
 		A10030 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B10030; };
 		A10025 /* LauncherGenerator.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10025; };
@@ -37,6 +38,8 @@
 		A20021 /* DockController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10021; };
 		A20022 /* IconGenerator.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10022; };
 		A20023 /* AppDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10023; };
+		A20024 /* DockClickListener.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10024; };
+		A20070 /* DockClickTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20070; };
 		A20025 /* LauncherGenerator.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10025; };
 		A20060 /* Support.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20060; };
 		A20061 /* DockTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20061; };
@@ -105,6 +108,8 @@
 		B10033 /* AppIcon.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = AppIcon.icns; sourceTree = "<group>"; };
 		C10001 /* DockFolders.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = DockFolders.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		B20060 /* Support.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Support.swift; sourceTree = "<group>"; };
+		B10024 /* DockClickListener.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DockClickListener.swift; sourceTree = "<group>"; };
+		B20070 /* DockClickTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DockClickTests.swift; sourceTree = "<group>"; };
 		B20061 /* DockTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DockTests.swift; sourceTree = "<group>"; };
 		C10002 /* DockFoldersTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = DockFoldersTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		B10027 /* GridPaging.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GridPaging.swift; sourceTree = "<group>"; };
@@ -185,6 +190,7 @@
 				B10041 /* AppColors.swift */,
 				B10020 /* FolderStore.swift */,
 				B10021 /* DockController.swift */,
+				B10024 /* DockClickListener.swift */,
 				680012750185738315463007 /* DockIconLocator.swift */,
 				B10022 /* IconGenerator.swift */,
 				B10023 /* AppDiscovery.swift */,
@@ -242,6 +248,7 @@
 			isa = PBXGroup;
 			children = (
 				B20060 /* Support.swift */,
+				B20070 /* DockClickTests.swift */,
 				B20061 /* DockTests.swift */,
 				B20062 /* GridPagingTests.swift */,
 				B20063 /* AppScanTests.swift */,
@@ -392,6 +399,7 @@
 				A10011 /* AppEntry.swift in Sources */,
 				A10020 /* FolderStore.swift in Sources */,
 				A10021 /* DockController.swift in Sources */,
+				A10024 /* DockClickListener.swift in Sources */,
 				045192303617911728008093 /* DockIconLocator.swift in Sources */,
 				A10022 /* IconGenerator.swift in Sources */,
 				A10023 /* AppDiscovery.swift in Sources */,
@@ -437,6 +445,8 @@
 				A20023 /* AppDiscovery.swift in Sources */,
 				A20025 /* LauncherGenerator.swift in Sources */,
 				A20060 /* Support.swift in Sources */,
+				A20024 /* DockClickListener.swift in Sources */,
+				A20070 /* DockClickTests.swift in Sources */,
 				A20061 /* DockTests.swift in Sources */,
 				A20027 /* GridPaging.swift in Sources */,
 				A20062 /* GridPagingTests.swift in Sources */,

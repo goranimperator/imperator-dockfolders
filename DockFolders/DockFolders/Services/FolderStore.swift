@@ -38,7 +38,8 @@ nonisolated enum DockFoldersPath {
 
     /// The folder's links with the apps they stand for, in the one order the list, the popup and
     /// the Dock icon show: as arranged and then as the disk lists them, or by name if never arranged.
-    /// Without links that lead nowhere or to an app already listed. Nil for an unreadable folder.
+    /// Without aliases that lead nowhere and links to an app already listed; a symlink to an app that
+    /// is gone stays. Nil for an unreadable folder.
     static func apps(in folderURL: URL) -> [(link: URL, app: URL)]? {
         guard let contents = try? FileManager.default.contentsOfDirectory(
             at: folderURL,

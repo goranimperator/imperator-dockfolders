@@ -165,7 +165,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var commandClickedTile: (name: String, center: NSPoint)?
 
     /// Fast path for Dock clicks. The Dock tile click still makes LaunchServices
-    /// spawn the launcher (~100ms to popup); this listen-only CGEvent tap sees
+    /// spawn the launcher (~100ms to popup); this CGEvent tap sees
     /// the same mouse-up directly, AX-hit-tests the Dock tile and opens the
     /// popup in ~15-25ms. The launcher's Darwin notification arrives later and
     /// is deduped in show(). The tap needs Accessibility; without the grant

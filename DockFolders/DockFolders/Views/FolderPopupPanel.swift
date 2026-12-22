@@ -191,7 +191,6 @@ class FolderPopupController {
     private var cachedPanel: PopupPanel?
     private var mouseMoveMonitor: Any?
     private var keyMonitor: Any?
-    private var localKeyMonitor: Any?
     private var dismissTimer: Timer?
     private var currentFolderName: String?
     private var lastDismissedFolder: String?
@@ -409,10 +408,9 @@ class FolderPopupController {
         }
         RunLoop.main.add(timer, forMode: .default)
         dismissTimer = timer
-        keyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            if event.keyCode == 53 { self?.dismiss() }
-        }
-        localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+        // Sees keys typed in the app's own windows only. `makeKey()` above is what brings Escape
+        // here: the panel has the keyboard also while another app is in front.
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             if event.keyCode == 53 { self?.dismiss() }
             return event
         }
@@ -526,7 +524,6 @@ class FolderPopupController {
     private func removeMonitors() {
         if let m = mouseMoveMonitor { NSEvent.removeMonitor(m); mouseMoveMonitor = nil }
         if let m = keyMonitor { NSEvent.removeMonitor(m); keyMonitor = nil }
-        if let m = localKeyMonitor { NSEvent.removeMonitor(m); localKeyMonitor = nil }
         dismissTimer?.invalidate(); dismissTimer = nil
         trailingTileRead?.cancel(); trailingTileRead = nil
         trackedTile = nil

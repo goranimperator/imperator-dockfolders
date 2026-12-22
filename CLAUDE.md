@@ -73,7 +73,8 @@ Those are checked by hand: build, deploy, restart, click around.
 
 `DockFoldersPath.apps(in:)` is the one order of a folder's apps, for the list, the popup and the Dock
 icon: `.apporder` first, then the rest as the disk lists them, or by name when the folder was never
-arranged. It leaves out a link that leads nowhere and a second link to the same app. Until 2026-12-22
+arranged. It leaves out an alias that leads nowhere and a second link to the same app. A symlink to an
+app that is gone stays, and shows as Missing. Until 2026-12-22
 the icon had a rule of its own, so a folder never arranged could show other apps on its Dock icon than
 on its first page. An icon drawn before that stays until the folder changes or Refresh all: a redraw at
 launch would restart the Dock. In an arranged folder `addApps` writes the order anew, what is shown and
@@ -197,7 +198,7 @@ The background is Liquid Glass, and the rules for it are BrandBook section 24, n
 
 If a macOS update changes how the glass looks, 24.2 says what to check.
 
-- Dismissal: outside mouse-downs fed from the app-wide CGEvent tap (see Popup latency) + local Escape-key monitor. The 200ms pointer check (`checkMouseDismiss`) skips while the mouse button is down, and once a click-and-drag swipe has started (`swipeKeepsOpen`) the popup stays open until the pointer has been back inside, so a swipe released past the panel's side does not close it mid page turn. `dismiss()` drops the content view, the folder's icons and its pager with it, while the panel waits hidden; `show()` builds a fresh hosting view each time. The event-tap fast path only counts a mouse-up as a Dock click if the button went down within 12pt of it, less than 0.4s before, with Control not held: Control-click and a long press open the Dock's own menu and run no launcher, so the popup stays shut. Option-click runs the launcher and stays fast. The tap is not listen-only: a Command-click on a folder's tile, which the Dock would answer by showing the launcher in `.launchers` in the Finder, is taken from the Dock (down, drags and up) and opens the popup on release, as a plain click does (Goran, 2026-12-21). Every other event passes untouched. The Dock menu's own "Show in Finder" still shows the launcher; that menu is the Dock's.
+- Dismissal: outside mouse-downs fed from the app-wide CGEvent tap (see Popup latency) + local Escape-key monitor. The README promises that the app never sees what is typed in other apps: no global key monitor (there was one until 2026-12-22) and no key events in the tap. `panel.makeKey()` in `show()` is what brings Escape to the local one, so it must stay. The panel has the keyboard also while another app is in front: a probe panel made the same way kept it while a stand-in launcher started and ended beside it (five of five runs, 2026-12-22, with no key pressed). The 200ms pointer check (`checkMouseDismiss`) skips while the mouse button is down, and once a click-and-drag swipe has started (`swipeKeepsOpen`) the popup stays open until the pointer has been back inside, so a swipe released past the panel's side does not close it mid page turn. `dismiss()` drops the content view, the folder's icons and its pager with it, while the panel waits hidden; `show()` builds a fresh hosting view each time. The event-tap fast path only counts a mouse-up as a Dock click if the button went down within 12pt of it, less than 0.4s before, with Control not held: Control-click and a long press open the Dock's own menu and run no launcher, so the popup stays shut. Option-click runs the launcher and stays fast. The tap is not listen-only: a Command-click on a folder's tile, which the Dock would answer by showing the launcher in `.launchers` in the Finder, is taken from the Dock (down, drags and up) and opens the popup on release, as a plain click does (Goran, 2026-12-21). Every other event passes untouched. The Dock menu's own "Show in Finder" still shows the launcher; that menu is the Dock's.
 - Paging: trackpad swipe, mouse wheel, page dots, and click-and-drag (ported from MenuBarFolders). An app cell is not a tap gesture: one `DragGesture(minimumDistance: 0)` decides, so a press that never travels launches the app and a swipe that started on an icon never does.
 - Cell width comes from `PopupIconSize` (Settings → Folder panel → Icon sizes, `popupIconSize`: xs 40/60, s 52/72 the default, m 64/88 (the size before sizes existed), l 76/104, xl 88/120 as icon/cell pt, label font 9/10/11/12/13, header font 16/18/20/20/20; `headerGap` under the folder name is measured per size, 3/2/0/-1/-2pt, so the name sits as far from the first row of icon art as from the top edge of the panel, because the art has its own margin inside its frame that grows with the icon; the Settings control is own buttons, not a radio-group `Picker`, which overwrote the stored value when the window opened) and is uniform across the grid so layout stays aligned even when the "Cut app names" setting truncates names: that toggle only changes line count, never cell size. Empty placeholder cells and `pageWidth` use the same width.
 - Custom app labels always render in full (2 lines) regardless of cut mode.
@@ -331,7 +332,9 @@ observation ends when its token is released.
 
 `UpdateChecker` (Services) is the app's only network traffic: once a day, a `GET` to GitHub's
 `releases/latest` for this repo (`AppIdentity.repoSlug`), with the app's name and version as the
-User-Agent and nothing else. An hourly timer checks whether a day has passed since the last
+User-Agent. `URLSession` adds the user's preferred languages (`Accept-Language`, read 2026-12-22 from a
+server on this Mac) and keeps the last answer in `~/Library/Caches/com.dockfolders.app`; the README
+says both. An hourly timer checks whether a day has passed since the last
 *successful* check, so a failure retries within the hour and a Mac that slept through the mark checks
 soon after waking. The timer exists only while the check is on: the switch in Settings calls
 `refreshSchedule()`.
@@ -458,7 +461,7 @@ Click-to-popup on the dev Mac:
 | Warm, no Accessibility (launcher path) | ~150-170ms | **101-105ms** |
 | Cold (first click after login) | 1242-1320ms, sometimes never | **375-386ms, deterministic** |
 
-Fast path: a listen-only CGEvent tap (`setupDockClickMonitor` in `DockFoldersApp.swift`) sees the
+Fast path: a CGEvent tap (`setupDockClickMonitor` in `DockFoldersApp.swift`, not listen-only, see Popup panel) sees the
 mouse-up, `DockIconLocator.folderTile(at:matching:)` frame-matches it to a Dock tile (cached
 dock-frame gate keeps non-Dock clicks to one rect test; on a miss near a screen's bottom or side
 edge the frame is read again, at most once a second, since the Dock moves, grows and hides without

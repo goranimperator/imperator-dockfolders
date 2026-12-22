@@ -58,7 +58,8 @@ xattr -dr com.apple.quarantine "/Applications/Imperator DockFolders.app"
    deliberate: a stable signature is what lets macOS keep your Accessibility grant across
    updates.
 
-4. Launch it and grant Accessibility when asked. See below for exactly what that is for.
+4. Launch it and grant Accessibility when asked. See below for exactly what that is for. Then quit
+   the app and start it again: quick clicks begin with the first launch after the grant.
 
 ## Permissions
 
@@ -71,22 +72,30 @@ does, and why.
 
 **System Settings → Privacy & Security → Accessibility**
 
-macOS prompts for this on first launch. Accessibility is used for two things, both about your
-own Dock clicks:
+macOS prompts for this on first launch. The app uses it for your clicks on DockFolders in the Dock:
 
-- Reading the **screen position of your folder's icon in the Dock**, so the popup can be
-  anchored to it with the little arrow pointing at the right tile.
-- A **listen-only mouse-click tap** that lets the app react to a click on one of its own Dock
-  tiles instantly (~15ms) instead of waiting for macOS to spawn the launcher (~100ms). The tap
-  sees mouse button events only -- never keystrokes -- observes them without altering anything,
-  and the click is only acted on when it lands on one of the app's own Dock folder tiles.
+- It **finds your folder's icon in the Dock**, so the popup can point its little arrow at the
+  right tile and follow it when the Dock grows. For that it asks the Dock where each tile is, how
+  big it is and which file it stands for.
+- It **listens for mouse clicks**, so a DockFolder opens at once (~15ms) and does not wait for
+  macOS to start the launcher (~100ms). It sees left presses, drags and releases, and right
+  presses, in every app. A press outside an open popup closes the popup. The app passes every
+  click on unchanged, with one exception: a Command-click on a DockFolder opens its popup, where
+  the Dock would show the launcher in the Finder.
 
-That is all it does with Accessibility. It does not read other apps' windows, does not observe
-keystrokes, and does not control other applications.
+The app never sees what you type in other apps. It does not read other apps' windows, and it does
+not click, type or change anything in them.
 
-**If you deny it:** everything still works. Clicks are served by the launcher path (~100ms) and
-the popup falls back to the mouse position captured at click time, which for a Dock click is
-within a few pixels of the icon anyway. You can grant it later, or never.
+While a popup is open, the app also follows the pointer. The popup closes when you move away from it
+and the Dock. That needs no permission.
+
+**If you deny it:** your DockFolders still open. The launcher serves the click (~100ms), and the
+popup opens at the pointer, which for a Dock click is within a few pixels of the icon anyway. The
+popup then does not follow its tile. It stays open when you click another app in the Dock, and a
+Command-click shows the launcher in the Finder. Escape still closes the popup, and so does moving
+the pointer away from it and the Dock.
+
+You can grant it later, or never. Restart the app after you grant it.
 
 macOS remembers this grant against the app's code signature. DockFolders ships signed with a
 stable self-signed certificate specifically so the grant survives updates; reinstalling a newer
@@ -96,7 +105,7 @@ build does not make you re-tick the box.
 
 The app picker also lists apps on mounted external drives (see **Use**). macOS asks before any
 app reads a removable drive, so the first scan of one can bring up a prompt naming DockFolders.
-If you allow it, apps on the drive show up in the picker. If you deny it, the drive is simply not
+If you allow it, apps on the drive show up in the picker. If you deny it, its apps are simply not
 listed, and **Choose Apps** in the picker still adds an app from it, because a file you pick in
 the system file dialog is yours to open. You can also turn the drive scan off entirely in
 **Settings → External drives**, and then the question never comes up.
@@ -115,30 +124,35 @@ To be explicit, since these are the ones people worry about:
 |---|---|---|
 | **Full Disk Access** | No | The Dock configuration is read and written through `CFPreferences` and `/usr/bin/defaults`, which are the supported APIs for the `com.apple.dock` preference domain. The app never reads `~/Library/Preferences/com.apple.dock.plist` directly, which is what would require FDA. |
 | **Files & Folders** (Desktop, Documents, Downloads) | No | The app scans `/Applications`, `/System/Applications`, `~/Applications`, `/Applications/Xcode.app/Contents/Applications`, and mounted external drives (see Removable volumes above). Never Desktop, Documents or Downloads, so no prompt for those appears and none of your documents are touched. An app you pick yourself with **Choose Apps** is read through the system file dialog. |
-| **Input Monitoring** | No | No keyboard taps of any kind. The mouse-click tap above is listen-only and covered by the Accessibility grant; macOS reserves Input Monitoring for keyboard/HID observation, which this app never does. |
+| **Input Monitoring** | No | The app has no listener for keys in other apps. It gets the keys you press in its own windows and popup, as every app does. The mouse clicks above come with the Accessibility grant. |
 | **Automation / Apple Events** | No | No AppleScript and no cross-application scripting. Restarting the Dock is `killall Dock`, a plain signal to your own process, not an Apple Event. |
 | **Screen Recording** | No | Nothing is captured. Folder icons are drawn from each app's own icon via `NSWorkspace`. |
-| **Network** | One request a day | The update check: one `GET` a day to `api.github.com/repos/goranimperator/imperator-dockfolders/releases/latest`. It sends nothing but the app's name and version as the User-Agent GitHub requires. No telemetry, no analytics, nothing about you or your folders. Check Now sends the same request on demand, even with the daily check off. Turn the daily check off in **Settings → Updates**; turning it on again checks at once. |
+| **Network** | One request a day | The update check: one `GET` a day to `api.github.com/repos/goranimperator/imperator-dockfolders/releases/latest`. The app sends its name and version, as the User-Agent GitHub requires. macOS adds your preferred languages, and GitHub sees your IP address, as with any web request. No telemetry, no analytics, nothing about your folders or apps. Check Now sends the same request on demand, even with the daily check off. Turn the daily check off in **Settings → Updates**; turning it on again checks at once. |
 | **App Sandbox** | Not enabled | Writing to the Dock's preference domain and creating launcher bundles outside a container are both impossible inside the sandbox. This is why the app cannot ship on the Mac App Store. |
 
 ### Where it writes
 
-Everything the app owns lives in one directory:
+Your DockFolders live in one directory:
 
 ```
 ~/Library/Application Support/DockFolders/
 ```
 
-Your folders, the symlinks to your apps, the per-folder layout config, and the generated
-launcher bundles. Deleting that directory resets the app completely.
+It holds the folders, the symlinks to your apps, the per-folder layout config, and the generated
+launcher bundles. Take your DockFolders out of the Dock before you delete it, or their tiles stay
+in the Dock as question marks.
 
-Outside of that, the app writes to exactly two places:
+The app also writes here:
 
-- **`com.apple.dock` preferences**: adds and removes its launcher bundles from the Dock's
-  `persistent-apps` array. It only ever touches entries pointing at its own launchers.
-- **`/tmp/dockfolders_open`**: a one-line handoff file. A launcher writes the folder name and
-  the mouse position there, posts a Darwin notification, and the app reads the file and deletes
-  it immediately.
+- **`~/Library/Preferences/com.dockfolders.app.plist`**: your settings, the place and size of the
+  window, and the state of the update check.
+- **`com.apple.dock` preferences**: the app adds its launcher bundles to the Dock's
+  `persistent-apps` list. It removes them from there and from `persistent-others`. It never
+  changes any other tile.
+- **`/tmp/dockfolders_open`**: a small handoff file. The launcher writes the folder name and the
+  mouse position there and tells the app. The app reads the file and deletes it at once.
+- **`~/Library/Caches/com.dockfolders.app`** and **`~/Library/HTTPStorages/com.dockfolders.app`**:
+  macOS keeps GitHub's last answer to the update check here, and notes about the connection.
 
 ### Login item: only if you turn it on
 
@@ -189,9 +203,9 @@ default.
 - **Page** through a folder by swiping sideways on a trackpad, scrolling a mouse wheel, or
   clicking and dragging, in the popup and in the main window alike.
 - **Add to Dock** builds a launcher bundle with the generated icon and drops it into the Dock.
-- A Command-click on a folder in the Dock opens its popup too, instead of showing the folder's
-  launcher in the Finder.
-- **Escape** or a click anywhere outside closes the popup.
+- With Accessibility granted, a Command-click on a folder in the Dock opens its popup too. Without
+  it, the Dock shows the folder's launcher in the Finder.
+- **Escape**, a click outside the popup, or moving the pointer away from it and the Dock closes it.
 - **Updates**: once a day the app checks GitHub for a newer release. When there is one, a row in
   the sidebar says so with a **Download** button, and you get one notification per new version.
   Both open the release page; installing works as described under Install, including the
@@ -233,8 +247,9 @@ Two build phases matter:
   user's Mac would need `swiftc`, which is an xcode-select shim that pops the "Install Command
   Line Developer Tools" dialog on a machine without Xcode.
 - **Code Sign** signs the bundle with the self-signed `Imperator Dev` identity. That identity
-  is what makes the Accessibility grant survive an update. Building without it in your keychain
-  works, but every new build will ask for Accessibility again.
+  is what makes the Accessibility grant survive an update. The build stops with an error if the
+  identity is not in your keychain. [CLAUDE.md](CLAUDE.md#code-signing-certificate-one-time-per-mac)
+  shows how to make it, once per Mac.
 
 Run the tests:
 
@@ -353,8 +368,8 @@ zip. `verify` unpacks the zip and checks the app inside it, which is the one peo
   icon.
 - Folders live at a fixed path, `~/Library/Application Support/DockFolders/`. It is not
   configurable.
-- An app on a drive that is not connected drops out of its folder until the drive is back, and
-  the folder icon regenerates without it.
+- An app on a drive that is not connected stays in its DockFolder with a blank icon. The main
+  window marks it as Missing until the drive is back.
 - The drive scan reaches three folders below a drive's root. Anything deeper is added with
   **Choose Apps** in the picker.
 - Dragging a folder past the rows you can see does not scroll the sidebar.

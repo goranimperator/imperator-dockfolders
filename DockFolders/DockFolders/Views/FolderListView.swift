@@ -121,34 +121,28 @@ struct FolderListView: View {
             glyph("folder")
 
             if editingFolderID == folder.id {
-                TextField("DockFolder name", text: $editedName)
-                .onSubmit { commitRename(folder.id) }
-                .textFieldStyle(.bordered)
-                .textInputBorderShape(.roundedRectangle)
-                .focused($isRenameFieldFocused)
-                // Focused once the field is in the window (brandbook 19).
-                .onAppear { isRenameFieldFocused = true }
-                // Escape keeps the old name (brandbook 19).
-                .onExitCommand { editingFolderID = nil }
-            } else {
-                VStack(alignment: .leading, spacing: 2) {
-                    // Brandbook 7.5: names in a row are 13pt.
-                    Text(folder.name)
-                        .font(.system(size: 13))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .foregroundStyle(.primary)
-                    // Brandbook 3.2: status and metadata are 11pt regular, under the name.
-                    Text("\(folder.apps.count) apps")
-                        .font(.system(size: 11))
-                        .lineLimit(1)
-                        .foregroundStyle(.secondary)
+                ZStack(alignment: .leading) {
+                    // Keeps the row's height: the click that ends the edit would otherwise
+                    // move the rows below it, and miss the button it was on.
+                    nameAndCount(folder).hidden()
+                    TextField("DockFolder name", text: $editedName)
+                        .onSubmit { commitRename(folder.id) }
+                        .textFieldStyle(.bordered)
+                        .textInputBorderShape(.roundedRectangle)
+                        .focused($isRenameFieldFocused)
+                        // Focused once the field is in the window (brandbook 19).
+                        .onAppear { isRenameFieldFocused = true }
+                        // Escape keeps the old name (brandbook 19).
+                        .onExitCommand { editingFolderID = nil }
+                        .clickAwayEndsEditing()
                 }
-                .contentShape(Rectangle())
-                .simultaneousGesture(TapGesture(count: 2).onEnded {
-                    editedName = folder.name
-                    editingFolderID = folder.id
-                })
+            } else {
+                nameAndCount(folder)
+                    .contentShape(Rectangle())
+                    .simultaneousGesture(TapGesture(count: 2).onEnded {
+                        editedName = folder.name
+                        editingFolderID = folder.id
+                    })
             }
 
             Spacer()
@@ -203,6 +197,22 @@ struct FolderListView: View {
         }
     }
 
+    private func nameAndCount(_ folder: DockFolder) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            // Brandbook 7.5: names in a row are 13pt.
+            Text(folder.name)
+                .font(.system(size: 13))
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .foregroundStyle(.primary)
+            // Brandbook 3.2: status and metadata are 11pt regular, under the name.
+            Text("\(folder.apps.count) apps")
+                .font(.system(size: 11))
+                .lineLimit(1)
+                .foregroundStyle(.secondary)
+        }
+    }
+
     /// An SF Symbol at one point size, centred in the row's glyph square, in the
     /// secondary colour. Set as a font, not scaled to fit: symbols at one point size
     /// share Apple's own size and vertical centre, where a scaled-to-fit wide symbol
@@ -217,11 +227,7 @@ struct FolderListView: View {
     /// Keyboard and VoiceOver path: a row that only a pointer can move is a control
     /// half finished.
     private func move(_ folder: DockFolder, by step: Int) {
-        var next = store.folders
-        guard let from = next.firstIndex(where: { $0.id == folder.id }) else { return }
-        let to = min(max(from + step, 0), next.count - 1)
-        guard to != from else { return }
-        next.insert(next.remove(at: from), at: to)
+        guard let next = store.folders.moving(folder.id, by: step) else { return }
         withAnimation(Self.settle) { store.reorderFolders(to: next) }
     }
 
@@ -282,33 +288,5 @@ enum DockGlyph {
         }
         image.isTemplate = true   // takes the colour of the glyphs beside it
         return image
-    }
-}
-
-/// The move SwiftUI hands over when a dragged item is dropped, applied to the list.
-/// Apple's own example for a single collection (brandbook 7.18): the moved items come
-/// out in their order and go back in before `destination`, or at the end.
-extension ReorderDifference where CollectionID == ReorderableSingleCollectionIdentifier {
-    func apply<C>(to collection: inout C)
-        where C: RangeReplaceableCollection,
-              C.Element: Identifiable,
-              C.Element.ID == ItemID
-    {
-        let moving = Set(sources)
-        guard !moving.isEmpty else { return }
-        var moved: [C.Element] = []
-        moved.reserveCapacity(moving.count)
-        collection.removeAll { element in
-            guard moving.contains(element.id) else { return false }
-            moved.append(element)
-            return true
-        }
-        switch destination.position {
-        case .before(let id):
-            let index = collection.firstIndex { $0.id == id } ?? collection.endIndex
-            collection.insert(contentsOf: moved, at: index)
-        case .end:
-            collection.append(contentsOf: moved)
-        }
     }
 }

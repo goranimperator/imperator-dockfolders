@@ -157,11 +157,7 @@ struct ContentView: View {
                     ) {
                         // Scaled from its trailing edge, so the drawn switch ends where
                         // the pills below end (7.2).
-                        Toggle("Cut app names", isOn: $cutAppNames)
-                            .toggleStyle(.switch)
-                            .scaleEffect(0.55, anchor: .trailing)
-                            .tint(AppColors.brand)
-                            .labelsHidden()
+                        BrandSwitch(title: "Cut app names", isOn: $cutAppNames)
                             .frame(height: 16)
                     }
 
@@ -290,30 +286,5 @@ struct NewFolderSheet: View {
         } catch {
             errorMessage = "Could not create the DockFolder: \(error.localizedDescription)"
         }
-    }
-}
-
-/// The icon and title of one of the sidebar's action rows: Add DockFolder, Options. Every
-/// icon is fitted into the same square and the gap after it is one constant, so the
-/// titles share a left edge (as in Imperator MenuBarFolders).
-struct SidebarActionLabel: View {
-    let systemImage: String
-    let title: String
-
-    /// The square every icon is fitted into.
-    static let iconSize: CGFloat = 15
-    /// From the icon to the title.
-    static let gap: CGFloat = 6
-
-    var body: some View {
-        HStack(spacing: Self.gap) {
-            Image(systemName: systemImage)
-                .resizable()
-                .scaledToFit()
-                .frame(width: Self.iconSize, height: Self.iconSize)
-            Text(title)
-        }
-        .font(.system(size: 13))
-        .foregroundStyle(Color.secondary)
     }
 }

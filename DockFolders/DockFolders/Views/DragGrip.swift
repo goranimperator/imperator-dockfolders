@@ -1,7 +1,9 @@
+// The same file in Imperator MenuBarFolders and Imperator DockFolders. Change it in one and copy
+// it to the other unchanged.
 import SwiftUI
 
 /// Two columns of three dots, drawn in code, at the left of a reorderable row
-/// (brandbook 7.18). The same grip imperator-dock-folder draws.
+/// (brandbook 7.18).
 ///
 /// The sizes are half-points, not fractions like 3.33pt and 1.67pt. A fraction
 /// falls between device pixels, and each dot rounds by where it happens to land,

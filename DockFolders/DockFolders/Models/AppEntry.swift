@@ -45,9 +45,8 @@ struct AppEntry: Identifiable, Hashable {
         self.icon = Self.cachedIcon(forFile: resolvedURL.fileSystemPath)
     }
 
-    var exists: Bool {
-        FileManager.default.fileExists(atPath: url.fileSystemPath)
-    }
+    /// Where the app is on disk, which is what its id is made of.
+    var path: String { id }
 
     func hash(into hasher: inout Hasher) {
         hasher.combine(id)

@@ -41,13 +41,9 @@ nonisolated class LauncherGenerator {
     private static let launchersPath = launchersURL.standardizedFileURL.fileSystemPath
     private static let basePath = DockFoldersPath.baseURL.standardizedFileURL.fileSystemPath
 
-    private static var bundledHelperURL: URL? {
-        Bundle.main.url(forAuxiliaryExecutable: "mousepos")
-    }
-
     /// The code directory hash of the helper shipped inside the running app.
     /// Cached; the bundle is immutable while the app runs.
-    private static let bundledHelperCode: Data? = bundledHelperURL.flatMap(codeDirectoryHash)
+    private static let bundledHelperCode: Data? = SystemAccess.launcherHelper.flatMap(codeDirectoryHash)
 
     /// The CDHash of a signed executable: it changes with the code and nothing
     /// else. A SHA-256 of the whole file changed with every build, because the
@@ -64,9 +60,11 @@ nonisolated class LauncherGenerator {
         return information[kSecCodeInfoUnique as String] as? Data
     }
 
-    /// `icon` is the folder's icon when the caller has just drawn it; without
-    /// one the launcher draws its own.
-    static func generateLauncher(for folderURL: URL, icon: CGImage? = nil) {
+    /// Builds the folder's launcher and swaps it into place. False when it did
+    /// not get there: the old launcher is untouched and the Dock has nothing new
+    /// to show. `icon` is the folder's icon when the caller has just drawn it;
+    /// without one the launcher draws its own.
+    static func generateLauncher(for folderURL: URL, icon: CGImage? = nil) -> Bool {
         let fm = FileManager.default
         let name = folderURL.lastPathComponent
         let appURL = launcherURL(for: folderURL)
@@ -77,22 +75,19 @@ nonisolated class LauncherGenerator {
         // scan that catches the bundle before AppIcon.icns lands gets cached as
         // "no icon" -- a white generic tile until the cache is flushed.
         //
-        // The staging name is unique per invocation: generateLauncher runs both
-        // from the launch-time upkeep (`maintainLaunchers()`) and from
-        // DockController's work queue with no lock between them, so a shared
-        // staging path would let two builds of the same folder delete each
-        // other's half-built trees and swap a fragment bundle into the live
-        // path. Unique names make concurrent builds independent; the final swap
-        // is last-writer-wins between complete bundles, which is fine.
+        // The staging name is new for every build, so files left by one that never
+        // finished cannot end up in this one. Two builds never overlap: they all
+        // run in DockController's queue.
         ensureLaunchersDirectory()
         let stagingURL = launchersURL.appending(path: ".staging-\(UUID().uuidString).app", directoryHint: .checkFileSystem)
+        defer { try? fm.removeItem(at: stagingURL) }
         let contentsURL = stagingURL.appending(path: "Contents", directoryHint: .checkFileSystem)
         let macosURL = contentsURL.appending(path: "MacOS", directoryHint: .checkFileSystem)
 
         do {
             try fm.createDirectory(at: macosURL, withIntermediateDirectories: true)
         } catch {
-            return
+            return false
         }
 
         let safeBundleId = name
@@ -122,7 +117,7 @@ nonisolated class LauncherGenerator {
         // helper derives the folder name from its own bundle path, so the same
         // binary is copied verbatim into every launcher.
         let launchURL = macosURL.appending(path: "launch", directoryHint: .checkFileSystem)
-        if let bundled = bundledHelperURL {
+        if let bundled = SystemAccess.launcherHelper {
             try? fm.copyItem(at: bundled, to: launchURL)
             try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: launchURL.fileSystemPath)
         }
@@ -131,86 +126,55 @@ nonisolated class LauncherGenerator {
             Self.writeIcnsToBundle(icon, at: stagingURL)
         }
 
-        // The bundle already carries the current helper, so a partial build
-        // must never reach the live path: updateAllLaunchersIfNeeded would see
-        // it as current and skip it forever (dead click / white tile with no
-        // self-heal). Abort and keep the old bundle -- its stale hash guarantees
-        // a retry at the next launch.
+        // The bundle already carries the current helper, so a partial build must
+        // never reach the live path: the upkeep would see it as current and skip
+        // it forever (dead click / white tile with no self-heal). Abort and keep
+        // the old bundle -- its stale hash guarantees a retry at the next launch.
         let required = [
             launchURL,
             plistURL,
             stagingURL.appending(path: "Contents/Resources/AppIcon.icns", directoryHint: .checkFileSystem),
         ]
-        guard required.allSatisfy({ fm.fileExists(atPath: $0.fileSystemPath) }) else {
-            try? fm.removeItem(at: stagingURL)
-            return
-        }
+        guard required.allSatisfy({ fm.fileExists(atPath: $0.fileSystemPath) }) else { return false }
 
         // A newer request for this folder is drawing it again: leave the live
         // bundle alone rather than swap in one that is already out of date.
-        if Task.isCancelled {
-            try? fm.removeItem(at: stagingURL)
-            return
-        }
+        if Task.isCancelled { return false }
 
         // Atomic swap into the real path. moveItem fails if the destination
-        // exists; replaceItemAt covers that, including a destination created by
-        // a concurrent build between the two calls.
+        // exists; replaceItemAt covers that.
         do {
             try fm.moveItem(at: stagingURL, to: appURL)
         } catch {
-            _ = try? fm.replaceItemAt(appURL, withItemAt: stagingURL)
+            guard (try? fm.replaceItemAt(appURL, withItemAt: stagingURL)) != nil else { return false }
         }
-        try? fm.removeItem(at: stagingURL)
+        return true
     }
 
     static func removeLauncher(for folderURL: URL) {
         try? FileManager.default.removeItem(at: launcherURL(for: folderURL))
     }
 
-    /// The upkeep at app launch, off the main actor: rebuilds each launcher
-    /// whose helper is stale. Returns true if any launcher was rebuilt, so the
-    /// caller restarts the Dock.
+    /// The upkeep at app launch, off the main actor. `folders` names the folders
+    /// in the Dock, and each of them has a launcher: one that is gone, or whose
+    /// helper's code differs from the running app's, is built. Compared by CDHash;
+    /// the old shell-script launchers are not signed code and always miss. A
+    /// current launcher is left alone, so a normal launch touches nothing on disk
+    /// and the Dock never re-harvests icons for no reason. True when a launcher
+    /// was built, so the caller restarts the Dock.
     ///
     /// Also deletes `.launchers/mousepos`, the copy of the helper that versions
     /// before 2026-12-21 put there at every launch for launcher scripts older
     /// than 1.0.1. Those scripts are rebuilt here on the first launch of any
-    /// later version (they are not signed code, so their hash never matches),
-    /// so nothing runs the copy any more.
-    @concurrent static func maintainLaunchers() async -> Bool {
+    /// later version, so nothing runs the copy any more.
+    @concurrent static func maintainLaunchers(for folders: Set<String>) async -> Bool {
         try? FileManager.default.removeItem(at: launchersURL.appending(path: "mousepos", directoryHint: .notDirectory))
-        return updateAllLaunchersIfNeeded()
-    }
-
-    /// Regenerate launcher bundles whose helper's code differs from the one in
-    /// the running app, compared by CDHash (old shell-script bundles are not
-    /// signed code and always miss).
-    /// Skips bundles that are already current, so a normal app launch touches
-    /// nothing on disk and the Dock never re-harvests icons for no reason.
-    /// Returns true if anything was regenerated.
-    @discardableResult
-    static func updateAllLaunchersIfNeeded() -> Bool {
-        let fm = FileManager.default
-        guard let expected = bundledHelperCode,
-              fm.fileExists(atPath: launchersURL.fileSystemPath),
-              let contents = try? fm.contentsOfDirectory(
-                  at: launchersURL,
-                  includingPropertiesForKeys: nil,
-                  options: [.skipsHiddenFiles]
-              ) else { return false }
-
-        let baseURL = DockFoldersPath.baseURL
+        guard let expected = bundledHelperCode else { return false }
         var changed = false
-        for appURL in contents where appURL.pathExtension == "app" {
-            let name = appURL.deletingPathExtension().lastPathComponent
-            let folderURL = baseURL.appending(path: name, directoryHint: .checkFileSystem)
-            guard fm.fileExists(atPath: folderURL.fileSystemPath) else { continue }
-
-            let helper = appURL.appending(path: "Contents/MacOS/launch")
-            if codeDirectoryHash(of: helper) != expected {
-                generateLauncher(for: folderURL)
-                changed = true
-            }
+        for name in folders {
+            let folderURL = DockFoldersPath.baseURL.appending(path: name, directoryHint: .checkFileSystem)
+            let helper = launcherURL(for: folderURL).appending(path: "Contents/MacOS/launch")
+            if codeDirectoryHash(of: helper) != expected, generateLauncher(for: folderURL) { changed = true }
         }
         return changed
     }

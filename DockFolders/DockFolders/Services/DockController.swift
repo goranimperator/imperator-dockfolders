@@ -33,8 +33,8 @@ class DockController {
     /// Call invalidateDockCache() after modifying the dock.
     private func dockURLSet() -> Set<String> {
         if let cached = cachedDockURLs { return cached }
-        let apps = readDockSection("persistent-apps")
-        let others = readDockSection("persistent-others")
+        let apps = SystemAccess.dockSection("persistent-apps")
+        let others = SystemAccess.dockSection("persistent-others")
         var urls = Set<String>()
         for entry in apps + others {
             if let tileData = entry["tile-data"] as? [String: Any],
@@ -124,7 +124,7 @@ class DockController {
             try? FileManager.default.removeItem(atPath: path)
         }
         launchersToDelete = []
-        await Self.run("/usr/bin/killall", ["Dock"])
+        await SystemAccess.run("/usr/bin/killall", ["Dock"])
     }
 
     /// Redraws the folder's icon and rebuilds its launcher, then restarts the
@@ -140,8 +140,7 @@ class DockController {
             defer { if self.iconJobs[name]?.number == number { self.iconJobs[name] = nil } }
             self.invalidateDockCache()
             guard !Task.isCancelled, self.isListedInDock(folderURL) else { return false }
-            await IconGenerator.generateIcon(for: folderURL)
-            return !Task.isCancelled
+            return await IconGenerator.generateIcon(for: folderURL, makeLauncher: true)
         }
         iconJobs[name] = (number, task)
     }
@@ -153,18 +152,27 @@ class DockController {
     /// the Dock keeps showing the old one until then.
     func regenerateAllIcons() {
         enqueue(restartFirst: true) {
-            await IconGenerator.regenerateAllIcons()
+            await IconGenerator.regenerateAllIcons(inDock: self.foldersInDock())
         }
     }
 
-    /// The launch upkeep (`LauncherGenerator.maintainLaunchers()`), in the queue
+    /// The launch upkeep (`LauncherGenerator.maintainLaunchers(for:)`), in the queue
     /// like every other launcher build, so it cannot race a change the user makes
-    /// right after launch. Restarts the Dock when a launcher was rebuilt.
+    /// right after launch. Restarts the Dock when a launcher was built.
     func maintainLaunchers() {
         enqueue {
             self.removeUnusedLaunchers()
-            return await LauncherGenerator.maintainLaunchers()
+            return await LauncherGenerator.maintainLaunchers(for: self.foldersInDock())
         }
+    }
+
+    /// The folders on disk that have a tile in the Dock's own list now, by name.
+    private func foldersInDock() -> Set<String> {
+        invalidateDockCache()
+        let folders = (try? FileManager.default.contentsOfDirectory(
+            at: DockFoldersPath.baseURL, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
+        )) ?? []
+        return Set(folders.filter(isListedInDock).map(\.lastPathComponent))
     }
 
     /// Deletes the launcher of every folder that has no tile in the Dock. A
@@ -232,7 +240,7 @@ class DockController {
                 self.settle(newName, newNumber)
             }
             // The new tile takes the old one's place, not the end of the Dock.
-            let slot = self.readDockSection("persistent-apps").firstIndex { self.isTile($0, of: oldURL) }
+            let slot = SystemAccess.dockSection("persistent-apps").firstIndex { self.isTile($0, of: oldURL) }
             let removed = await self.removeTiles(for: oldURL)
             let added = await self.addTile(for: newURL, at: slot)
             return removed || added
@@ -250,9 +258,14 @@ class DockController {
         guard fm.fileExists(atPath: folderURL.fileSystemPath) else { return false }
 
         let launcherPath = LauncherGenerator.launcherURL(for: folderURL).fileSystemPath
-        // Built again below, so a restart still due must not delete it.
-        launchersToDelete.remove(launcherPath)
-        await IconGenerator.generateIcon(for: folderURL, makeLauncher: true)
+        // Built again below, so a restart still due must not delete it. A folder
+        // renamed in case only left it under the old name, which on a disk that
+        // ignores case is this same file, so it takes the new name first.
+        for path in launchersToDelete where path.caseInsensitiveCompare(launcherPath) == .orderedSame {
+            launchersToDelete.remove(path)
+            if path != launcherPath { try? fm.moveItem(atPath: path, toPath: launcherPath) }
+        }
+        _ = await IconGenerator.generateIcon(for: folderURL, makeLauncher: true)
         guard fm.fileExists(atPath: launcherPath) else { return false }
 
         // A real file URL, so every reserved character is encoded. Escaping only
@@ -281,7 +294,7 @@ class DockController {
         """
 
         if let index {
-            var apps = readDockSection("persistent-apps")
+            var apps = SystemAccess.dockSection("persistent-apps")
             let entry: [String: Any] = [
                 "tile-data": ["file-data": ["_CFURLString": urlString, "_CFURLStringType": 15]],
                 "tile-type": "file-tile",
@@ -289,7 +302,7 @@ class DockController {
             apps.insert(entry, at: min(index, apps.count))
             return await writeDockSection("persistent-apps", entries: apps)
         }
-        let status = await Self.run("/usr/bin/defaults", ["write", "com.apple.dock", "persistent-apps", "-array-add", plistXML])
+        let status = await SystemAccess.run("/usr/bin/defaults", ["write", "com.apple.dock", "persistent-apps", "-array-add", plistXML])
         return status == 0
     }
 
@@ -335,7 +348,7 @@ class DockController {
     private enum SectionChange { case unchanged, written, failed }
 
     private func removeFromSection(_ section: String, folderURL: URL) async -> SectionChange {
-        var plist = readDockSection(section)
+        var plist = SystemAccess.dockSection(section)
         let before = plist.count
 
         plist.removeAll { isTile($0, of: folderURL) }
@@ -344,39 +357,9 @@ class DockController {
         return await writeDockSection(section, entries: plist) ? .written : .failed
     }
 
-    private func readDockSection(_ section: String) -> [[String: Any]] {
-        // The Dock and `defaults` write the list from other processes; without a
-        // synchronize this process can read its own older copy.
-        CFPreferencesAppSynchronize("com.apple.dock" as CFString)
-        guard let value = CFPreferencesCopyAppValue(
-            section as CFString,
-            "com.apple.dock" as CFString
-        ) else { return [] }
-        return value as? [[String: Any]] ?? []
-    }
-
     private func writeDockSection(_ section: String, entries: [[String: Any]]) async -> Bool {
         guard let data = try? PropertyListSerialization.data(fromPropertyList: entries, format: .xml, options: 0),
               let xmlString = String(data: data, encoding: .utf8) else { return false }
-        return await Self.run("/usr/bin/defaults", ["write", "com.apple.dock", section, xmlString]) == 0
-    }
-
-    /// Runs a command-line tool and waits for it to exit without holding a
-    /// thread: the caller is suspended, not blocked. Returns its exit status,
-    /// -1 when it could not be started.
-    @discardableResult
-    private nonisolated static func run(_ tool: String, _ arguments: [String]) async -> Int32 {
-        let process = Process()
-        process.executableURL = URL(filePath: tool)
-        process.arguments = arguments
-        return await withCheckedContinuation { exited in
-            process.terminationHandler = { exited.resume(returning: $0.terminationStatus) }
-            do {
-                try process.run()
-            } catch {
-                process.terminationHandler = nil
-                exited.resume(returning: -1)
-            }
-        }
+        return await SystemAccess.run("/usr/bin/defaults", ["write", "com.apple.dock", section, xmlString]) == 0
     }
 }

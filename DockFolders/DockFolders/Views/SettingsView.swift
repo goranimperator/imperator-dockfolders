@@ -1,5 +1,4 @@
 import SwiftUI
-import ServiceManagement
 
 /// The Settings window: titled sections, each one rounded card of rows (brandbook 6.4).
 /// The app's own sections come first, then General with Open at Login, then Updates.
@@ -11,7 +10,9 @@ struct SettingsView: View {
     @AppStorage(UpdateChecker.enabledKey) private var checkForUpdates: Bool = true
     @AppStorage(DefaultFolder.key) private var defaultFolder: String = ""
     @Environment(FolderStore.self) private var store
-    @State private var externalVolumes: [ExternalDrive] = []
+    @State private var externalDrives: [ExternalDrive] = []
+    /// Bumped when a drive comes or goes, so the list is read again.
+    @State private var mountRevision = 0
     /// Bumped by a drive's switch, so its row reads the stored choice again.
     @State private var volumeChoicesRevision = 0
 
@@ -29,12 +30,16 @@ struct SettingsView: View {
         }
         .frame(width: 420, height: contentHeight > 0 ? min(contentHeight, Self.maxHeight) : nil)
         .tint(AppColors.brand)
-        .onAppear { reloadVolumes() }
+        .task(id: mountRevision) {
+            let mounted = await ExternalDrive.mounted()
+            // A newer search has the last word.
+            if !Task.isCancelled { externalDrives = mounted }
+        }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didMountNotification)) { _ in
-            reloadVolumes()
+            mountRevision += 1
         }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didUnmountNotification)) { _ in
-            reloadVolumes()
+            mountRevision += 1
         }
     }
 
@@ -79,16 +84,16 @@ struct SettingsView: View {
                     footer: "Apps are found on the drive itself and up to three folders down. Anything deeper is added with Choose Apps in the app picker.") {
                 toggleRow("Scan external drives", $scanExternalDrives)
                 if scanExternalDrives {
-                    if externalVolumes.isEmpty {
+                    if externalDrives.isEmpty {
                         rowDivider
                         Text("No external drives connected")
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                             .padding(.vertical, 10)
                     } else {
-                        ForEach(externalVolumes) { drive in
+                        ForEach(externalDrives) { drive in
                             rowDivider
-                            toggleRow(drive.title, scanBinding(for: drive))
+                            toggleRow(drive.title(among: externalDrives), scanBinding(for: drive))
                         }
                     }
                 }
@@ -96,14 +101,12 @@ struct SettingsView: View {
 
             section("Updates") {
                 toggleRow("Check for updates", $checkForUpdates)
-                    .onChange(of: checkForUpdates) { _, on in
-                        if on { UpdateChecker.shared.checkIfDue() }
-                    }
+                    .onChange(of: checkForUpdates) { UpdateChecker.shared.refreshSchedule() }
                 rowDivider
                 HStack(spacing: 8) {
                     // .secondary, not .tertiary: this line carries the answer the user
                     // came for, and tertiary is too faint at this size (3.2).
-                    Text(settingsStatus)
+                    Text(UpdateChecker.shared.statusText)
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                     Spacer()
@@ -165,11 +168,7 @@ struct SettingsView: View {
             Text(label).font(.system(size: 13))
             Spacer()
             // Named for VoiceOver; the visible name is the Text beside it.
-            Toggle(label, isOn: isOn)
-                .toggleStyle(.switch)
-                .scaleEffect(0.55, anchor: .trailing)
-                .tint(AppColors.brand)
-                .labelsHidden()
+            BrandSwitch(title: label, isOn: isOn)
         }
         .frame(height: 16)
         .padding(.vertical, 10)
@@ -191,35 +190,14 @@ struct SettingsView: View {
         .padding(.vertical, 10)
     }
 
-    /// The shared status text, plus the running version when an update is out.
-    private var settingsStatus: String {
-        let text = UpdateChecker.shared.statusText
-        return UpdateChecker.shared.available == nil ? text : "\(text), you have \(UpdateChecker.currentVersion)"
-    }
-
-    private func reloadVolumes() {
-        let volumes = AppDiscovery.externalVolumes()
-        let names = volumes.map { AppDiscovery.volumeName(for: $0) }
-        externalVolumes = zip(volumes, names).map { volume, name in
-            // Two drives with one name get their mount folder too ("Backup 1").
-            let shared = names.filter { $0 == name }.count > 1
-            return ExternalDrive(id: VolumeScanSettings.id(for: volume), url: volume,
-                                 title: shared ? "\(name) (\(volume.lastPathComponent))" : name)
-        }
-        .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
-    }
-
-    /// The switch reads as "scan this drive", so it is the inverse of the stored
-    /// exclusion. Kept by the drive's id, so the choice stays while it is unplugged,
-    /// the only time its row disappears from the list.
     private func scanBinding(for drive: ExternalDrive) -> Binding<Bool> {
         Binding(
             get: {
                 _ = volumeChoicesRevision
-                return !VolumeScanSettings.isExcluded(drive.url)
+                return VolumeScanSettings().isScanned(drive)
             },
             set: { scan in
-                VolumeScanSettings.setScanned(scan, for: drive.url)
+                VolumeScanSettings().setScanned(scan, for: drive)
                 volumeChoicesRevision += 1
             }
         )
@@ -237,66 +215,11 @@ private struct LoginItemRow: View {
             Text("Open at Login").font(.system(size: 13))
             Spacer()
             // A binding with an action, never onChange: only a click writes.
-            Toggle("Open at Login", isOn: Binding(get: { isOn }, set: { login.set($0) }))
-                .toggleStyle(.switch)
-                .scaleEffect(0.55, anchor: .trailing)
-                .tint(AppColors.brand)
-                .labelsHidden()
+            BrandSwitch(title: "Open at Login", isOn: Binding(get: { isOn }, set: { login.set($0) }))
         }
         .frame(height: 16)
         .padding(.vertical, 10)
         .onAppear { login.refresh() }
-    }
-}
-
-/// The login item behind the Open at Login switch (brandbook 7.2).
-@MainActor
-@Observable
-final class LaunchAtLogin {
-    static let shared = LaunchAtLogin()
-
-    private(set) var isEnabled = SMAppService.mainApp.status == .enabled
-    /// Stored: an observation ends when its token is released.
-    @ObservationIgnored private var observation: NotificationCenter.ObservationToken?
-    /// Each read takes a ticket, and only the newest may write: a read started before a
-    /// click could otherwise land after it and turn the switch back.
-    @ObservationIgnored private var generation = 0
-
-    /// One observer for the whole app.
-    private init() {
-        observation = NotificationCenter.default.addObserver(
-            of: NSApplication.self, for: .didBecomeActive
-        ) { [weak self] _ in
-            self?.refresh()
-        }
-    }
-
-    /// Asks the login items service off the main thread; the answer lands on main.
-    func refresh() {
-        generation += 1
-        let ticket = generation
-        Task {
-            let enabled = await Self.readStatus()
-            guard ticket == generation, isEnabled != enabled else { return }
-            isEnabled = enabled
-        }
-    }
-
-    @concurrent
-    nonisolated private static func readStatus() async -> Bool {
-        return SMAppService.mainApp.status == .enabled
-    }
-
-    /// The click, and the only path that writes.
-    func set(_ enabled: Bool) {
-        isEnabled = enabled   // the switch follows the click at once
-        let service = SMAppService.mainApp
-        do {
-            if enabled { try service.register() } else { try service.unregister() }
-        } catch {}
-        // A login item switched off in System Settings needs the user's approval there.
-        if enabled, service.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
-        refresh()   // what macOS did, not what was asked
     }
 }
 
@@ -338,11 +261,4 @@ private struct SegmentStyle: ButtonStyle {
             .background { RoundedRectangle(cornerRadius: 6, style: .continuous).fill(fill) }
             .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
-}
-
-/// A mounted external drive as Settings lists it.
-private struct ExternalDrive: Identifiable {
-    let id: String
-    let url: URL
-    let title: String
 }

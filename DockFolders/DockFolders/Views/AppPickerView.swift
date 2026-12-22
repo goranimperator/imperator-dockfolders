@@ -2,21 +2,23 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 private struct PickerApp: Identifiable {
+    /// `AppDiscovery.identityPath(of:)`: what "Added", the selection and the
+    /// open panel's duplicate check compare.
     let id: String
     let url: URL
     let name: String
-    /// `AppDiscovery.identityPath(of:)`: what "Added" and the open panel's
-    /// duplicate check compare.
-    let identity: String
     let icon: NSImage
 
     init(url: URL) {
         self.url = url
-        self.id = url.absoluteString
         self.name = url.deletingPathExtension().lastPathComponent
         // BrandBook 22.2: resolve symlinks for Cryptex-mounted apps.
-        self.identity = AppDiscovery.identityPath(of: url)
-        self.icon = NSWorkspace.shared.icon(forFile: identity)
+        self.id = AppDiscovery.identityPath(of: url)
+        self.icon = NSWorkspace.shared.icon(forFile: id)
+    }
+
+    static func byName(_ a: PickerApp, _ b: PickerApp) -> Bool {
+        a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
     }
 }
 
@@ -26,7 +28,7 @@ struct AppPickerView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var searchText = ""
     @State private var allApps: [PickerApp] = []
-    @State private var selectedURLs: Set<URL> = []
+    @State private var selected: Set<PickerApp.ID> = []
     @State private var isScanning = true
 
     private var filteredApps: [PickerApp] {
@@ -54,20 +56,12 @@ struct AppPickerView: View {
                 Spacer()
                 Button("Done") { addSelectedAndClose() }
                     .keyboardShortcut(.defaultAction)
-                    .disabled(selectedURLs.isEmpty)
+                    .disabled(selected.isEmpty)
             }
             .padding()
 
             HStack(spacing: 8) {
-                HStack {
-                    Image(systemName: "magnifyingglass")
-                        .foregroundStyle(.secondary)
-                    TextField("Search apps", text: $searchText)
-                        .textFieldStyle(.plain)
-                }
-                .padding(8)
-                .background(Color(nsColor: .controlBackgroundColor))
-                .clipShape(.rect(cornerRadius: 8))
+                SearchField(prompt: "Search apps", text: $searchText)
 
                 // The scan covers /Applications and, when it is switched on,
                 // each external drive down to three levels. This reaches an app
@@ -127,21 +121,10 @@ struct AppPickerView: View {
             // it ran. The scan is `@concurrent`, at this task's priority
             // (user-initiated); the icons are read back on the main actor.
             let urls = await AppDiscovery.installedApps()
-            let scanned = urls.map { PickerApp(url: $0) }
-            // Apps chosen with Choose Apps while the scan ran stay in the list. One
-            // the scan also found keeps the scan's row, and that row is selected.
-            let byIdentity = Dictionary(scanned.map { ($0.identity, $0) }, uniquingKeysWith: { first, _ in first })
-            var chosen: [PickerApp] = []
-            for app in allApps {
-                if let listed = byIdentity[app.identity] {
-                    if selectedURLs.remove(app.url) != nil { selectedURLs.insert(listed.url) }
-                } else {
-                    chosen.append(app)
-                }
-            }
-            allApps = (scanned + chosen).sorted {
-                $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
-            }
+            // Closing the sheet stops the scan part way.
+            guard !Task.isCancelled else { return }
+            // Apps chosen with Choose Apps while the scan ran stay in the list.
+            allApps = urls.map(PickerApp.init(url:)).merging(allApps, identity: \.id, by: PickerApp.byName)
             isScanning = false
         }
         .onChange(of: folder.apps) {
@@ -151,8 +134,8 @@ struct AppPickerView: View {
 
     @ViewBuilder
     private func appRow(_ app: PickerApp) -> some View {
-        let alreadyAdded = addedPaths.contains(app.identity)
-        let isSelected = selectedURLs.contains(app.url)
+        let alreadyAdded = addedPaths.contains(app.id)
+        let isSelected = selected.contains(app.id)
         HStack(spacing: 12) {
             Image(nsImage: app.icon)
                 .resizable()
@@ -176,9 +159,9 @@ struct AppPickerView: View {
         .onTapGesture {
             guard !alreadyAdded else { return }
             if isSelected {
-                selectedURLs.remove(app.url)
+                selected.remove(app.id)
             } else {
-                selectedURLs.insert(app.url)
+                selected.insert(app.id)
             }
         }
         .opacity(alreadyAdded ? 0.5 : 1.0)
@@ -198,28 +181,17 @@ struct AppPickerView: View {
         // away, so every app in this sheet is added by the same Done button.
         // An app the list already holds under another path (Safari picked inside
         // its Cryptex) selects that row rather than adding a second one.
-        for url in panel.urls {
-            let identity = AppDiscovery.identityPath(of: url)
-            guard !addedPaths.contains(identity) else { continue }
-            if let listed = allApps.first(where: { $0.identity == identity }) {
-                selectedURLs.insert(listed.url)
-                continue
-            }
-            let app = PickerApp(url: url)
-            let index = allApps.firstIndex {
-                $0.name.localizedCaseInsensitiveCompare(app.name) == .orderedDescending
-            } ?? allApps.endIndex
-            allApps.insert(app, at: index)
-            selectedURLs.insert(url)
-        }
+        let chosen = panel.urls.map(PickerApp.init(url:)).filter { !addedPaths.contains($0.id) }
+        allApps = allApps.merging(chosen, identity: \.id, by: PickerApp.byName)
+        selected.formUnion(chosen.map(\.id))
         // A search term that does not match the chosen app would hide the row
         // the user just picked.
         searchText = ""
     }
 
     private func addSelectedAndClose() {
-        for url in selectedURLs {
-            try? store.addApp(to: folder, appURL: url)
+        for app in allApps where selected.contains(app.id) {
+            try? store.addApp(to: folder, appURL: app.url)
         }
         dismiss()
     }

@@ -23,6 +23,7 @@
 		A10050 /* UpdateChecker.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10050; };
 		A10030 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B10030; };
 		A10025 /* LauncherGenerator.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10025; };
+		A10026 /* SystemAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10026; };
 		A10009 /* FolderPopupPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10009; };
 		A10040 /* PillIconButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10040; };
 		A10041 /* AppColors.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10041; };
@@ -30,6 +31,48 @@
 		A10044 /* DragGrip.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10044; };
 		A10045 /* DropLanding.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10045; };
 		A10031 /* AppIcon.icns in Resources */ = {isa = PBXBuildFile; fileRef = B10033; };
+		A20010 /* DockFolder.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10010; };
+		A20011 /* AppEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10011; };
+		A20020 /* FolderStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10020; };
+		A20021 /* DockController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10021; };
+		A20022 /* IconGenerator.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10022; };
+		A20025 /* LauncherGenerator.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10025; };
+		A20060 /* Support.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20060; };
+		A20061 /* DockTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20061; };
+		A10027 /* GridPaging.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10027; };
+		A20027 /* GridPaging.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10027; };
+		A20062 /* GridPagingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20062; };
+		A10028 /* VolumeScanSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10028; };
+		A20028 /* VolumeScanSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10028; };
+		A10029 /* AppScan.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10029; };
+		A20029 /* AppScan.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10029; };
+		A10051 /* Array+Merging.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10051; };
+		A20051 /* Array+Merging.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10051; };
+		A20063 /* AppScanTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20063; };
+		A20064 /* VolumeScanSettingsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20064; };
+		A20065 /* MergingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20065; };
+		A10052 /* AppPresence.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10052; };
+		A20052 /* AppPresence.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10052; };
+		A10070 /* AppGridCarousel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10070; };
+		A10071 /* PageDots.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10071; };
+		A10072 /* PressedButtonStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10072; };
+		A10073 /* ResetIcon.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10073; };
+		A10074 /* ReorderDifference+Apply.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10074; };
+		A20074 /* ReorderDifference+Apply.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10074; };
+		A10075 /* ClickAwayEndsEditing.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10075; };
+		A20066 /* AppPresenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20066; };
+		A20067 /* ReorderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20067; };
+		A10080 /* AppIdentity.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10080; };
+		A20080 /* AppIdentity.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10080; };
+		A10081 /* LaunchAtLogin.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10081; };
+		A10082 /* BrandSwitch.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10082; };
+		A10083 /* GridPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10083; };
+		A10084 /* LabelledPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10084; };
+		A10085 /* SearchField.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10085; };
+		A10086 /* SidebarActionLabel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10086; };
+		A20068 /* UpdateCheckerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20068; };
+		A20069 /* MemoryDefaults.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20069; };
+		A20050 /* UpdateChecker.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10050; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -48,6 +91,7 @@
 		B10023 /* AppDiscovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDiscovery.swift; sourceTree = "<group>"; };
 		B10050 /* UpdateChecker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateChecker.swift; sourceTree = "<group>"; };
 		B10025 /* LauncherGenerator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LauncherGenerator.swift; sourceTree = "<group>"; };
+		B10026 /* SystemAccess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemAccess.swift; sourceTree = "<group>"; };
 		B10009 /* FolderPopupPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FolderPopupPanel.swift; sourceTree = "<group>"; };
 		B10040 /* PillIconButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PillIconButton.swift; sourceTree = "<group>"; };
 		B10041 /* AppColors.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppColors.swift; sourceTree = "<group>"; };
@@ -59,6 +103,35 @@
 		B10031 /* DockFolders.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = DockFolders.entitlements; sourceTree = "<group>"; };
 		B10033 /* AppIcon.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = AppIcon.icns; sourceTree = "<group>"; };
 		C10001 /* DockFolders.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = DockFolders.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		B20060 /* Support.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Support.swift; sourceTree = "<group>"; };
+		B20061 /* DockTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DockTests.swift; sourceTree = "<group>"; };
+		C10002 /* DockFoldersTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = DockFoldersTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		B10027 /* GridPaging.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GridPaging.swift; sourceTree = "<group>"; };
+		B20062 /* GridPagingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GridPagingTests.swift; sourceTree = "<group>"; };
+		B10028 /* VolumeScanSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VolumeScanSettings.swift; sourceTree = "<group>"; };
+		B10029 /* AppScan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppScan.swift; sourceTree = "<group>"; };
+		B10051 /* Array+Merging.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Array+Merging.swift"; sourceTree = "<group>"; };
+		B20063 /* AppScanTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppScanTests.swift; sourceTree = "<group>"; };
+		B20064 /* VolumeScanSettingsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VolumeScanSettingsTests.swift; sourceTree = "<group>"; };
+		B20065 /* MergingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MergingTests.swift; sourceTree = "<group>"; };
+		B10052 /* AppPresence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppPresence.swift; sourceTree = "<group>"; };
+		B10070 /* AppGridCarousel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppGridCarousel.swift; sourceTree = "<group>"; };
+		B10071 /* PageDots.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageDots.swift; sourceTree = "<group>"; };
+		B10072 /* PressedButtonStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PressedButtonStyle.swift; sourceTree = "<group>"; };
+		B10073 /* ResetIcon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResetIcon.swift; sourceTree = "<group>"; };
+		B10074 /* ReorderDifference+Apply.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ReorderDifference+Apply.swift"; sourceTree = "<group>"; };
+		B10075 /* ClickAwayEndsEditing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClickAwayEndsEditing.swift; sourceTree = "<group>"; };
+		B20066 /* AppPresenceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppPresenceTests.swift; sourceTree = "<group>"; };
+		B20067 /* ReorderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReorderTests.swift; sourceTree = "<group>"; };
+		B10080 /* AppIdentity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppIdentity.swift; sourceTree = "<group>"; };
+		B10081 /* LaunchAtLogin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaunchAtLogin.swift; sourceTree = "<group>"; };
+		B10082 /* BrandSwitch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrandSwitch.swift; sourceTree = "<group>"; };
+		B10083 /* GridPreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GridPreview.swift; sourceTree = "<group>"; };
+		B10084 /* LabelledPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LabelledPicker.swift; sourceTree = "<group>"; };
+		B10085 /* SearchField.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchField.swift; sourceTree = "<group>"; };
+		B10086 /* SidebarActionLabel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarActionLabel.swift; sourceTree = "<group>"; };
+		B20068 /* UpdateCheckerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateCheckerTests.swift; sourceTree = "<group>"; };
+		B20069 /* MemoryDefaults.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryDefaults.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -76,6 +149,7 @@
 			isa = PBXGroup;
 			children = (
 				E10002 /* DockFolders */,
+				E10007 /* DockFoldersTests */,
 				E10099 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -84,6 +158,7 @@
 			isa = PBXGroup;
 			children = (
 				B10001 /* DockFoldersApp.swift */,
+				B10080 /* AppIdentity.swift */,
 				E10003 /* Models */,
 				E10004 /* Services */,
 				E10005 /* Views */,
@@ -114,6 +189,13 @@
 				B10023 /* AppDiscovery.swift */,
 				B10050 /* UpdateChecker.swift */,
 				B10025 /* LauncherGenerator.swift */,
+				B10026 /* SystemAccess.swift */,
+				B10027 /* GridPaging.swift */,
+				B10028 /* VolumeScanSettings.swift */,
+				B10029 /* AppScan.swift */,
+				B10051 /* Array+Merging.swift */,
+				B10052 /* AppPresence.swift */,
+				B10081 /* LaunchAtLogin.swift */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -131,6 +213,17 @@
 				B10043 /* ViewExtensions.swift */,
 				B10044 /* DragGrip.swift */,
 				B10045 /* DropLanding.swift */,
+				B10070 /* AppGridCarousel.swift */,
+				B10071 /* PageDots.swift */,
+				B10072 /* PressedButtonStyle.swift */,
+				B10073 /* ResetIcon.swift */,
+				B10074 /* ReorderDifference+Apply.swift */,
+				B10075 /* ClickAwayEndsEditing.swift */,
+				B10082 /* BrandSwitch.swift */,
+				B10083 /* GridPreview.swift */,
+				B10084 /* LabelledPicker.swift */,
+				B10085 /* SearchField.swift */,
+				B10086 /* SidebarActionLabel.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -144,10 +237,28 @@
 			path = Resources;
 			sourceTree = "<group>";
 		};
+		E10007 /* DockFoldersTests */ = {
+			isa = PBXGroup;
+			children = (
+				B20060 /* Support.swift */,
+				B20061 /* DockTests.swift */,
+				B20062 /* GridPagingTests.swift */,
+				B20063 /* AppScanTests.swift */,
+				B20064 /* VolumeScanSettingsTests.swift */,
+				B20065 /* MergingTests.swift */,
+				B20066 /* AppPresenceTests.swift */,
+				B20067 /* ReorderTests.swift */,
+				B20068 /* UpdateCheckerTests.swift */,
+				B20069 /* MemoryDefaults.swift */,
+			);
+			path = DockFoldersTests;
+			sourceTree = "<group>";
+		};
 		E10099 /* Products */ = {
 			isa = PBXGroup;
 			children = (
 				C10001 /* DockFolders.app */,
+				C10002 /* DockFoldersTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -174,6 +285,21 @@
 			productReference = C10001;
 			productType = "com.apple.product-type.application";
 		};
+		F10003 /* DockFoldersTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = G10004;
+			buildPhases = (
+				D10010 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = DockFoldersTests;
+			productName = DockFoldersTests;
+			productReference = C10002;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -198,6 +324,7 @@
 			projectRoot = "";
 			targets = (
 				F10001 /* DockFolders */,
+				F10003 /* DockFoldersTests */,
 			);
 		};
 /* End PBXProject section */
@@ -269,12 +396,62 @@
 				A10023 /* AppDiscovery.swift in Sources */,
 				A10050 /* UpdateChecker.swift in Sources */,
 				A10025 /* LauncherGenerator.swift in Sources */,
+				A10026 /* SystemAccess.swift in Sources */,
 				A10009 /* FolderPopupPanel.swift in Sources */,
 				A10040 /* PillIconButton.swift in Sources */,
 				A10041 /* AppColors.swift in Sources */,
 				A10043 /* ViewExtensions.swift in Sources */,
 				A10044 /* DragGrip.swift in Sources */,
 				A10045 /* DropLanding.swift in Sources */,
+				A10027 /* GridPaging.swift in Sources */,
+				A10028 /* VolumeScanSettings.swift in Sources */,
+				A10029 /* AppScan.swift in Sources */,
+				A10051 /* Array+Merging.swift in Sources */,
+				A10052 /* AppPresence.swift in Sources */,
+				A10070 /* AppGridCarousel.swift in Sources */,
+				A10071 /* PageDots.swift in Sources */,
+				A10072 /* PressedButtonStyle.swift in Sources */,
+				A10073 /* ResetIcon.swift in Sources */,
+				A10074 /* ReorderDifference+Apply.swift in Sources */,
+				A10075 /* ClickAwayEndsEditing.swift in Sources */,
+				A10080 /* AppIdentity.swift in Sources */,
+				A10081 /* LaunchAtLogin.swift in Sources */,
+				A10082 /* BrandSwitch.swift in Sources */,
+				A10083 /* GridPreview.swift in Sources */,
+				A10084 /* LabelledPicker.swift in Sources */,
+				A10085 /* SearchField.swift in Sources */,
+				A10086 /* SidebarActionLabel.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D10010 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A20010 /* DockFolder.swift in Sources */,
+				A20011 /* AppEntry.swift in Sources */,
+				A20020 /* FolderStore.swift in Sources */,
+				A20021 /* DockController.swift in Sources */,
+				A20022 /* IconGenerator.swift in Sources */,
+				A20025 /* LauncherGenerator.swift in Sources */,
+				A20060 /* Support.swift in Sources */,
+				A20061 /* DockTests.swift in Sources */,
+				A20027 /* GridPaging.swift in Sources */,
+				A20062 /* GridPagingTests.swift in Sources */,
+				A20028 /* VolumeScanSettings.swift in Sources */,
+				A20029 /* AppScan.swift in Sources */,
+				A20051 /* Array+Merging.swift in Sources */,
+				A20063 /* AppScanTests.swift in Sources */,
+				A20064 /* VolumeScanSettingsTests.swift in Sources */,
+				A20065 /* MergingTests.swift in Sources */,
+				A20052 /* AppPresence.swift in Sources */,
+				A20074 /* ReorderDifference+Apply.swift in Sources */,
+				A20066 /* AppPresenceTests.swift in Sources */,
+				A20067 /* ReorderTests.swift in Sources */,
+				A20080 /* AppIdentity.swift in Sources */,
+				A20068 /* UpdateCheckerTests.swift in Sources */,
+				A20069 /* MemoryDefaults.swift in Sources */,
+				A20050 /* UpdateChecker.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -384,6 +561,36 @@
 			};
 			name = Release;
 		};
+		G10030 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = com.dockfolders.app.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		G10031 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = com.dockfolders.app.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -401,6 +608,15 @@
 			buildConfigurations = (
 				G10020 /* Debug */,
 				G10021 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		G10004 /* Build configuration list for PBXNativeTarget "DockFoldersTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				G10030 /* Debug */,
+				G10031 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

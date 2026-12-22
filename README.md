@@ -118,7 +118,7 @@ To be explicit, since these are the ones people worry about:
 | **Input Monitoring** | No | No keyboard taps of any kind. The mouse-click tap above is listen-only and covered by the Accessibility grant; macOS reserves Input Monitoring for keyboard/HID observation, which this app never does. |
 | **Automation / Apple Events** | No | No AppleScript and no cross-application scripting. Restarting the Dock is `killall Dock`, a plain signal to your own process, not an Apple Event. |
 | **Screen Recording** | No | Nothing is captured. Folder icons are drawn from each app's own icon via `NSWorkspace`. |
-| **Network** | One request a day | The update check: one `GET` a day to `api.github.com/repos/goranimperator/imperator-dockfolders/releases/latest`. It sends nothing but the app's name and version as the User-Agent GitHub requires. No telemetry, no analytics, nothing about you or your folders. Check Now sends the same request on demand, even with the daily check off. Turn the daily check off in **Settings → Updates**. |
+| **Network** | One request a day | The update check: one `GET` a day to `api.github.com/repos/goranimperator/imperator-dockfolders/releases/latest`. It sends nothing but the app's name and version as the User-Agent GitHub requires. No telemetry, no analytics, nothing about you or your folders. Check Now sends the same request on demand, even with the daily check off. Turn the daily check off in **Settings → Updates**; turning it on again checks at once. |
 | **App Sandbox** | Not enabled | Writing to the Dock's preference domain and creating launcher bundles outside a container are both impossible inside the sandbox. This is why the app cannot ship on the Mac App Store. |
 
 ### Where it writes
@@ -191,8 +191,8 @@ default.
   the sidebar says so with a **Download** button, and you get one notification per new version.
   Both open the release page; installing works as described under Install, including the
   Gatekeeper step: a downloaded update is blocked on first launch just like the first install, so
-  choose **Done** and run the `xattr` command again. **Settings → Updates** has the switch and a
-  **Check Now** button.
+  choose **Done** and run the `xattr` command again. The row stays until you have the new version or
+  turn the check off. **Settings → Updates** has the switch and a **Check Now** button.
 
 Apps are added as **symlinks**, not copies and not Finder aliases. Nothing is duplicated on
 disk and nothing is moved.
@@ -231,6 +231,16 @@ Two build phases matter:
   is what makes the Accessibility grant survive an update. Building without it in your keychain
   works, but every new build will ask for Accessibility again.
 
+Run the tests:
+
+```bash
+make test
+```
+
+They cover the Dock work, the launchers, and the rules behind the grid, the app search, the drive
+switches and the update check. They use a Dock and a folder directory of their own, so your real ones
+are never touched. They never ask GitHub, and they neither build nor start the app.
+
 Deploy over an existing install with `rm -rf` first: a plain `cp -R` will not replace the old
 bundle:
 
@@ -243,6 +253,7 @@ pkill -x "Imperator DockFolders"; rm -rf "/Applications/Imperator DockFolders.ap
 ```
 DockFolders/DockFolders/
   DockFoldersApp.swift      app delegate, Dock-click event tap, Darwin listener, popup entry
+  AppIdentity.swift         the app's name and GitHub repo, for the shared files that need them
   Models/
     DockFolder.swift        one folder: apps, grid config, whether it is in the Dock
     AppEntry.swift          one app: resolved URL, display name, cached icon
@@ -251,24 +262,51 @@ DockFolders/DockFolders/
     DockController.swift    reads/writes com.apple.dock persistent-apps
     LauncherGenerator.swift generates the launcher .app bundles
     IconGenerator.swift     renders the 1024x1024 folder icons
-    AppDiscovery.swift      scans the application directories and external drives
-    UpdateChecker.swift     daily check for a newer release on GitHub
+    AppDiscovery.swift      the apps the picker lists
+    AppScan.swift           searches the application directories and external drives (shared)
+    VolumeScanSettings.swift which external drives are searched (shared)
+    AppPresence.swift       which apps of the open folder are missing from disk (shared)
+    GridPaging.swift        page sizes, slots and swipe rules of the grid (shared)
+    Array+Merging.swift     adds chosen apps to the picker's list (shared)
+    UpdateChecker.swift     daily check for a newer release on GitHub (shared)
+    LaunchAtLogin.swift     the login item behind Open at Login (shared)
     DockIconLocator.swift   Accessibility lookup of the Dock tile position
+    SystemAccess.swift      the Dock's list, the tools that change it, and where the folders live
     AppColors.swift         brand tokens
   Views/
     FolderPopupPanel.swift  the Dock popup: NSPanel subclass, arrow shape, paged app grid
     ContentView.swift       main window shell, sidebar split, Options
     FolderListView.swift    sidebar list of folders, drag to reorder
-    FolderDetailView.swift  folder editor: app grid, arranging, inline rename
+    FolderDetailView.swift  folder editor: header, inline rename, grid settings
+    AppGridCarousel.swift   the app grid: pages, arranging, typed names (shared)
     AppPickerView.swift     picker for adding installed apps
     SettingsView.swift      Settings window
     PillIconButton.swift    shared pill icon button (BrandBook)
+    PressedButtonStyle.swift how a button looks while it is pressed (shared)
+    ResetIcon.swift         the icon of the reset buttons (shared)
     ViewExtensions.swift    shared view helpers (BrandBook)
-    DragGrip.swift          the drag-to-reorder grip on sidebar rows
-    DropLanding.swift       a dropped item glides into its slot (BrandBook 7.18)
+    ClickAwayEndsEditing.swift a click outside a name field saves the name (shared)
+    PageDots.swift          the dots under a grid of several pages (shared)
+    LabelledPicker.swift    a menu of numbers with its name: Per row, Per page (shared)
+    GridPreview.swift       the small picture of a page beside those menus (shared)
+    BrandSwitch.swift       the switch in the family's size and colour (shared)
+    SearchField.swift       the search field in the app picker (shared)
+    SidebarActionLabel.swift icon and title of Add DockFolder and Options (shared)
+    ReorderDifference+Apply.swift applies a drag to reorder to a list (shared)
+    DragGrip.swift          the drag-to-reorder grip on sidebar rows (shared)
+    DropLanding.swift       a dropped item glides into its slot (BrandBook 7.18, shared)
   Resources/                AppIcon.icns, asset catalog
+DockFolders/DockFoldersTests/
+  DockTests.swift           tests of the Dock work and the launchers
+  Support.swift             the Dock and folder directory the tests use
+  *Tests.swift              tests of the shared files (shared)
+  MemoryDefaults.swift      settings kept in memory for those tests (shared)
 MouseLocation/main.swift    the launcher helper source
 ```
+
+A file marked "shared" is the same in
+[Imperator MenuBarFolders](https://github.com/goranimperator/imperator-menubarfolders): change it in
+one and copy it to the other.
 
 State on disk:
 

@@ -44,24 +44,22 @@ nonisolated enum IconGenerator {
         return drawIcon(appIcons: Array(appIcons), columns: columns)
     }
 
-    /// Draws the folder's icon once and puts it on the folder in Finder and into
-    /// its Dock launcher: rebuilt when the launcher exists, built when
-    /// `makeLauncher` asks for one. Runs off the main actor. A cancelled task
-    /// stops before it writes anything, because a newer request draws again.
-    @concurrent static func generateIcon(for folderURL: URL, makeLauncher: Bool = false) async {
-        guard let icon = renderIcon(for: folderURL), !Task.isCancelled else { return }
+    /// Draws the folder's icon once and puts it on the folder in Finder and, with
+    /// `makeLauncher`, into its Dock launcher, which is built whether there was one
+    /// or not. Runs off the main actor. A cancelled task stops before it writes
+    /// anything, because a newer request draws again. True when the launcher was
+    /// replaced, so the Dock has to restart to show it.
+    @concurrent static func generateIcon(for folderURL: URL, makeLauncher: Bool) async -> Bool {
+        guard let icon = renderIcon(for: folderURL), !Task.isCancelled else { return false }
         NSWorkspace.shared.setIcon(NSImage(cgImage: icon, size: .zero), forFile: folderURL.fileSystemPath, options: [])
-
-        let launcherURL = LauncherGenerator.launcherURL(for: folderURL)
-        if makeLauncher || FileManager.default.fileExists(atPath: launcherURL.fileSystemPath) {
-            LauncherGenerator.generateLauncher(for: folderURL, icon: icon)
-        }
+        guard makeLauncher else { return false }
+        return LauncherGenerator.generateLauncher(for: folderURL, icon: icon)
     }
 
-    /// `generateIcon(for:)` for every folder, one after another, off the main actor.
-    /// True when a folder in the Dock had its launcher rebuilt, so the Dock has
-    /// to restart to show the new icon.
-    @concurrent static func regenerateAllIcons() async -> Bool {
+    /// Draws every folder's icon, one after another, off the main actor, and
+    /// builds the launcher of each folder that `inDock` names. True when a
+    /// launcher was replaced, so the Dock has to restart to show it.
+    @concurrent static func regenerateAllIcons(inDock: Set<String>) async -> Bool {
         let fm = FileManager.default
         let baseURL = DockFoldersPath.baseURL
         guard let contents = try? fm.contentsOfDirectory(
@@ -73,9 +71,7 @@ nonisolated enum IconGenerator {
         var launcherRebuilt = false
         for url in contents {
             if (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
-                let launcher = LauncherGenerator.launcherURL(for: url).fileSystemPath
-                if fm.fileExists(atPath: launcher) { launcherRebuilt = true }
-                await generateIcon(for: url)
+                if await generateIcon(for: url, makeLauncher: inDock.contains(url.lastPathComponent)) { launcherRebuilt = true }
             }
         }
         return launcherRebuilt
@@ -107,7 +103,7 @@ nonisolated enum IconGenerator {
             NSBezierPath(rect: NSRect(x: 0, y: 0, width: size, height: size)).fill()
 
             if !appIcons.isEmpty {
-                let rows = Int(ceil(Double(appIcons.count) / Double(columns)))
+                let rows = rowCount(items: appIcons.count, columns: columns)
                 // The grid area is 8 Dock pixels wider and taller than size * 0.14
                 // of padding gave it: the Dock draws this 1024 canvas at about 128px,
                 // so 8px there is 64 here, 32 off the padding on each side.

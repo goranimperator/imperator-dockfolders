@@ -5,10 +5,7 @@ import Observation
 /// File paths and JSON shapes. Read off the main actor (icon and launcher
 /// generation), so it opts out of the module's default main-actor isolation.
 nonisolated enum DockFoldersPath {
-    static let baseURL: URL = {
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        return appSupport.appending(path: "DockFolders", directoryHint: .checkFileSystem)
-    }()
+    static let baseURL = SystemAccess.applicationSupport.appending(path: "DockFolders", directoryHint: .checkFileSystem)
 
     static func loadLabels(in folderURL: URL) -> [String: String] {
         let file = folderURL.appending(path: ".labels", directoryHint: .checkFileSystem)

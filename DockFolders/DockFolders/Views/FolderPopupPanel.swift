@@ -712,7 +712,7 @@ struct FolderPopupView: View {
         let size = iconSize
         let width = pageWidth
         let columns = max(folder.gridConfig.columns, 1)
-        let rows = Int(ceil(Double(folder.gridConfig.itemsPerPage) / Double(columns)))
+        let rows = rowCount(items: folder.gridConfig.itemsPerPage, columns: columns)
 
         VStack(spacing: 0) {
             Text(folder.name)
@@ -790,7 +790,7 @@ struct FolderPopupView: View {
         .frame(maxHeight: .infinity, alignment: .top)
         .overlay(alignment: .bottom) {
             if cells.count > 1 {
-                PageDots(pager: pager)
+                PopupPageDots(pager: pager)
                     .padding(.bottom, 18)
             }
         }
@@ -955,18 +955,13 @@ private struct PopupAppCell: View {
 
 /// The page dots under the grid. Reads the current page, so a turn redraws the
 /// dots and not the popup around them.
-private struct PageDots: View {
+private struct PopupPageDots: View {
     let pager: PopupPager
 
     var body: some View {
-        HStack(spacing: 9) {
-            ForEach(0..<pager.pageCount, id: \.self) { index in
-                Circle()
-                    .fill(index == pager.currentPage ? Color.white.opacity(0.9) : Color.white.opacity(0.25))
-                    .frame(width: 7, height: 7)
-                    .contentShape(Rectangle())
-                    .onTapGesture { pager.turn(to: index) }
-            }
+        PageDots(count: pager.pageCount, current: pager.currentPage, spacing: 9,
+                 currentColor: .white.opacity(0.9), otherColor: .white.opacity(0.25)) { page in
+            pager.turn(to: page)
         }
     }
 }

@@ -26,7 +26,30 @@ open "/Applications/Imperator DockFolders.app"
 
 The build phase runs `codesign --sign "Imperator Dev" --force --deep` automatically. `PRODUCT_NAME`, `CFBundleDisplayName`, the window title, and the runtime process name (set via `ProcessInfo.processInfo.processName = ...` in `applicationWillFinishLaunching`, brandbook 15.2) are all `Imperator DockFolders`. The launcher helper checks for the app by bundle identifier: if you ever rename the product or bundle id, also patch `MouseLocation/main.swift`.
 
-There are no tests in this project. Verification is manual: build, deploy, restart, click around.
+### Tests
+
+`make test` runs the target `DockFoldersTests` (Swift Testing), which covers the Dock queue, the
+launchers and the shared files that are not views (see Files shared with MenuBarFolders), all but
+`LaunchAtLogin`, which would change the real login item. It has no host app and compiles the tested files itself, so `test` neither builds nor starts the app, whose
+launch upkeep works on the real Dock.
+
+The Dock's list, the command-line tools that change it, the application support directory and the
+helper in the bundle are reached through `SystemAccess` (`Services/SystemAccess.swift`) and nowhere
+else in the model. That file is not in the test target. The tests have their own
+`SystemAccess` in `Support.swift`, over a temporary directory and a Dock in memory, so no test can
+restart the Dock or write to the real folders. Keep it that way: no `Process`, `CFPreferences` or
+real path in a tested file. The one exception is `AppScan.swift`: it names the folders apps live in
+and only reads them, and its tests search a temporary directory. A new file that a tested file uses
+goes into both targets.
+`UpdateChecker` makes one network call, `fetch`. Its tests make checkers of their own, with settings
+in memory (`MemoryDefaults`) and an answer of their own in `fetch`, so none asks GitHub or leaves a
+file behind. No test may use `UpdateChecker.shared`.
+`FolderStore` does read and write `UserDefaults.standard`, for the default folder. Under the test
+runner that is the runner's own domain and not the app's, so a test must not rely on it.
+
+A green run says nothing about `SystemAccess.swift` and `LaunchAtLogin.swift`, the views, the popup or
+the click path.
+Those are checked by hand: build, deploy, restart, click around.
 
 ## Architecture
 
@@ -35,7 +58,7 @@ There are no tests in this project. Verification is manual: build, deploy, resta
 ```
 ~/Library/Application Support/DockFolders/
   FolderName/
-    .gridconfig        JSON {"columns": 3, "itemsPerPage": 9}; a page is whole rows (GridConfig.pageOptions)
+    .gridconfig        JSON {"columns": 3, "itemsPerPage": 9}; a page is whole rows (PageSizes)
     .apporder          JSON ["App1.app", "App2.app", ...]
     .labels            JSON {"Slack.app": "Custom label", ...}
     Safari.app         symlink -> /Applications/Safari.app
@@ -45,7 +68,7 @@ There are no tests in this project. Verification is manual: build, deploy, resta
     FolderName.app/    generated launcher bundle (custom .icns + compiled helper binary)
 ```
 
-`FolderStore.reload()` rebuilds the in-memory `DockFolder` list from disk; every mutation writes through and reloads. `DockFoldersPath` enum lives inside `FolderStore.swift` and is the only place that knows about file paths or JSON shape.
+`FolderStore.reload()` rebuilds the in-memory `DockFolder` list from disk; every mutation writes through and reloads. `DockFoldersPath` enum lives inside `FolderStore.swift` and is the only place that knows about file paths or JSON shape; the directory above it all comes from `SystemAccess`.
 
 Folder and file URLs are built with `appending(path:directoryHint: .checkFileSystem)` and
 `URL(filePath:directoryHint: .checkFileSystem)`: a URL to a directory that exists on disk ends with
@@ -54,6 +77,29 @@ a slash, as `appendingPathComponent` and `URL(fileURLWithPath:)` gave it. Paths 
 the deprecated `path` gave it. Folder ids, the Dock entry string, the Dock URL variants and every
 path compare depend on these exact strings. `.inferFromPath` or a bare `path(percentEncoded:)`
 changes them.
+
+### Files shared with MenuBarFolders
+
+These files are the same in `imperator-menu-bar-folders`, and all but `DropLanding.swift` say so in
+their first line. Change one and copy it to the other repo unchanged, with its tests:
+
+- `Services/`: `GridPaging`, `VolumeScanSettings`, `Array+Merging`, `AppScan`, `AppPresence`,
+  `UpdateChecker`, `LaunchAtLogin`
+- `Views/`: `AppGridCarousel`, `DropLanding`, `PageDots`, `ClickAwayEndsEditing`,
+  `ReorderDifference+Apply`, `ResetIcon`, `PressedButtonStyle`, `BrandSwitch`, `LabelledPicker`,
+  `GridPreview`, `SearchField`, `SidebarActionLabel`, `DragGrip`
+- `DockFoldersTests/`: `GridPagingTests`, `VolumeScanSettingsTests`, `MergingTests`, `AppScanTests`,
+  `AppPresenceTests`, `ReorderTests`, `UpdateCheckerTests`, `MemoryDefaults`
+
+What differs between the apps is passed in: the grid takes the typed names as `customNames` and what
+an app is removed from as `removeFrom`, and `merging(_:identity:by:)` takes what makes two rows the
+same app (a path here, a bundle id there). So no file here names a folder type or a store. `AppIdentity.swift`
+is each app's own: its name and its GitHub repo, which the update check and the login item's log line read.
+The grid relies on each app's own `AppEntry` for `id`, `name`, `path` and `icon`, and the views on
+`AppColors` (`error`, `brand`, `tileFill`).
+
+`LabelledPicker` sends every choice on, also the value it already shows. The Per row and Per page
+setters skip that one (see Icon generation).
 
 ### Launcher → app IPC
 
@@ -91,9 +137,10 @@ empty.
 Launcher bundle lifecycle rules (each guards against a real, observed white-Dock-tile bug):
 - Bundles are built in a **unique staging dir** and atomically swapped into place: the Dock
   re-harvests tile icons when a bundle changes on disk, and a harvest that catches a half-written
-  bundle is cached as "no icon" (white generic tile). Unique staging names keep two builds
-  of one folder independent; the launch-time upkeep (`DockController.maintainLaunchers()`) runs in the
-  Dock work queue since 2026-12-21, so it no longer races a change made right after launch.
+  bundle is cached as "no icon" (white generic tile). The staging name is new for every build, so
+  files left by one that never finished cannot end up in the next. Two builds never overlap: they
+  all run in the Dock work queue, the launch upkeep (`DockController.maintainLaunchers()`) too since
+  2026-12-21.
 - The staged bundle is **validated** (launch + Info.plist + AppIcon.icns) before the swap: it
   already carries the current helper, so a partial build reaching the live path would be skipped as
   "current" forever.
@@ -101,13 +148,18 @@ Launcher bundle lifecycle rules (each guards against a real, observed white-Dock
   and 2x), written by ImageIO (`com.apple.icns`), so every slot is sRGB. Goran chose sRGB over the
   Display P3 the old screen-following drawing gave (2026-12-20; the difference is 0.13/255 on
   average, at most 37 on vivid colours).
-- `updateAllLaunchersIfNeeded()` regenerates **only** bundles whose helper's code differs, compared
-  by CDHash (`codeDirectoryHash(of:)`, the Security framework's `kSecCodeInfoUnique`), and the caller
-  restarts the Dock only when something was regenerated. Never compare a hash of the whole file:
-  the signature carries its signing time, so every build differed, every new version rebuilt every
-  launcher at its first launch and restarted the Dock, and a Dock restart brings every minimized
-  window back onto the screen (fixed 2026-12-20). Do not bring back
-  regenerate-everything-at-every-launch.
+- Every folder in the Dock has a launcher with the current helper. The launch upkeep
+  (`LauncherGenerator.maintainLaunchers(for:)`) builds **only** one that is gone or whose helper's
+  code differs, compared by CDHash (`codeDirectoryHash(of:)`, the Security framework's
+  `kSecCodeInfoUnique`). Refresh all and a change to the folder build one that is gone too; until
+  2026-12-22 nothing did, and its tile stayed a question mark.
+- A launcher build restarts the Dock only when the launcher was swapped into place, which is what
+  `generateLauncher` answers. A build that failed used to count as well, and restarted the Dock at
+  every launch (fixed 2026-12-22).
+- Never compare a hash of the whole file: the signature carries its signing time, so every build
+  differed, every new version rebuilt every launcher at its first launch and restarted the Dock, and
+  a Dock restart brings every minimized window back onto the screen (fixed 2026-12-20). Do not bring
+  back regenerate-everything-at-every-launch.
 
 Do not move the helper compile back to runtime:
 `/usr/bin/swiftc` is an xcode-select shim, so on a Mac without developer tools it pops the
@@ -120,7 +172,7 @@ Do not move the helper compile back to runtime:
 
 **A Dock tile is tied to a folder by the file it stands for, never by its title.** A folder named after an app in the same Dock ("Safari") has that app's title too; matching titles anchored the folder's popup over Safari and let a click on Safari open the folder. `LauncherGenerator.folderName(forDockURL:)` is the one mapping: a tile is a folder's if its URL is `.launchers/<name>.app` (or, for entries from the first release, the folder directory itself). `DockIconLocator` reads the tile's `AXURL` and `DockController` parses the stored `_CFURLString`, both through that function, string work only, since the click path calls it for every tile. `addToDock` writes a real file URL (`absoluteString`, so `#`, `?`, `%` are encoded) and XML-escapes it for the `defaults` plist; escaping only spaces broke names like "Dev #1", and a raw `&` made the plist invalid so nothing was added. The list is read through `CFPreferences`, after `CFPreferencesAppSynchronize`, because the Dock and `defaults` write it from other processes. URL variants with spaces and `%20` encoding are normalized when matching existing entries.
 
-All Dock work runs as one queue in `DockController`: jobs in order, and one `killall Dock` when the queue empties. Three things keep the queue from leaving the Dock wrong (2026-12-21): a removed folder's launcher is deleted just before that restart, not when its job runs, so its tile never points at nothing while it waits; Refresh all (`regenerateAllIcons`, seconds with many folders) runs a restart still due before it starts; and the app quits only once the queue is empty (`applicationShouldTerminate` answers `.terminateLater`, ten seconds at most). A rename is one job (`moveInDock`), so a quit cannot fall between its removal and its add. `addToDock` writes no entry unless the folder and its launcher both exist, and a `defaults` write that fails restarts nothing: an entry for a launcher that was never built shows as a question mark. **Every Dock restart brings every minimized window back onto the screen**; Goran accepts that for speed (2026-12-20). Tried and taken out: Add to Dock through `CoreDockAddFileToDock` (private, HIServices), which in his test was slower and still ended in a restart. Weighed and not built: removing through the tile's own menu (`AXShowMenu`), which shows the menu on screen. Nothing here may move the pointer or post mouse events (Goran, 2026-12-20).
+All Dock work runs as one queue in `DockController`: jobs in order, and one `killall Dock` when the queue empties. Three things keep the queue from leaving the Dock wrong (2026-12-21): a removed folder's launcher is deleted just before that restart, not when its job runs, so its tile never points at nothing while it waits; Refresh all (`regenerateAllIcons`, seconds with many folders) runs a restart still due before it starts; and the app quits only once the queue is empty (`applicationShouldTerminate` answers `.terminateLater`, ten seconds at most). A rename is one job (`moveInDock`), so a quit cannot fall between its removal and its add. On a disk that ignores case, a folder renamed in case only has one launcher file under both names: `addTile` gives the old one the new name instead of leaving it to the restart, which deleted it and left the tile dead (fixed 2026-12-22). `addToDock` writes no entry unless the folder and its launcher both exist, and a `defaults` write that fails restarts nothing: an entry for a launcher that was never built shows as a question mark. **Every Dock restart brings every minimized window back onto the screen**; Goran accepts that for speed (2026-12-20). Tried and taken out: Add to Dock through `CoreDockAddFileToDock` (private, HIServices), which in his test was slower and still ended in a restart. Weighed and not built: removing through the tile's own menu (`AXShowMenu`), which shows the menu on screen. Nothing here may move the pointer or post mouse events (Goran, 2026-12-20).
 
 ### Popup panel
 
@@ -147,35 +199,46 @@ Trackpad swipe navigates one page per gesture. Two implementations because event
 - **In the popup**: `PopupPanel.scrollWheel(with:)` override. Global monitors don't fire inside non-activating panels.
 - **In the main app**: `ScrollWheelOverlay` inside `AppGridCarousel`, an `NSViewRepresentable` whose `NSView` installs a local `.scrollWheel` monitor and only checks whether the pointer is over its own bounds. It used to override `scrollWheel(with:)` from behind the grid, which only ever saw scrolls in the gaps between icons: over an icon SwiftUI's own view takes the event and an unused scroll goes up the superview chain, never sideways. The view returns nil from `hitTest`, so it never takes a click.
 
-Both feed `PageSwipeAccumulator` (in `FolderDetailView.swift`, ported from MenuBarFolders): one page per gesture. A trackpad needs a horizontal swipe and ignores momentum; a plain mouse wheel has no phases and usually no horizontal axis, so each wheel event counts as at least one detent, one detent turns a page, and a 0.25s pause ends its gesture. Routing is by gesture phase only: precise deltas without a phase (Mos, remote desktops) are treated as a wheel. Before it, a mouse wheel could never turn a page.
+Both feed `PageSwipeAccumulator` (in `GridPaging.swift`): one page per gesture. A trackpad needs a horizontal swipe and ignores momentum; a plain mouse wheel has no phases and usually no horizontal axis, so each wheel event counts as at least one detent, one detent turns a page, and a 0.25s pause ends its gesture. Routing is by gesture phase only: precise deltas without a phase (Mos, remote desktops) are treated as a wheel. Before it, a mouse wheel could never turn a page.
+
+A click-and-drag swipe in the main window is measured in the page on screen (`pageSpace`), not in the
+strip of pages it moves: measured in the strip, the pages followed the pointer at about half its
+distance when the drag began between two icons (fixed 2026-12-22). How far it has pulled sits in
+`PagePull`, which only `StripOffset` reads. As state of the grid, every step of a drag built every
+app's cell again. The press and the swipe under way sit in a class too (`Hand`): as state, each step
+built every cell again when `isArranging` came from `Binding(get:set:)` or an `@Bindable` model, though
+not when it came from `@State` (measured 2026-12-22).
 
 ### Icon generation
 
 `IconGenerator.generateIcon(for:)` renders a 1024×1024 sRGB folder icon: the whole canvas filled dark (30/255 grey; macOS applies its own squircle mask to an app icon) and the grid of app icons inside. There is no light variant: the app is always dark (BrandBook 14.1), so the drawing runs under `darkAqua` (`performAsCurrentDrawingAppearance`), as the popup's icons do. It runs off the main thread, and Apple documents no drawing appearance there. Whether an app icon's dark variant drew without it was not measured (2026-12-21). Writes the same icon both to the folder directory and the launcher .app bundle. `regenerateAllIcons()` reruns for every folder and restarts the Dock when a folder in the Dock got a new launcher icon, since the Dock shows the old one until then. A folder rearranged in the editor is drawn again when arranging ends, when the editor moves on, and before a quit (`FolderStore.settleDockIcons()`). The main window opens where it was left (`setFrameUsingName`), centred only the first time. Apps picked with Choose Apps while the picker still scans stay in its list.
 
-`FolderStore` asks `DockController.refreshIcon(forFolderAt:)` after a change to a folder in the Dock (`saveGridConfig`, `reorderApps`, `addApp`/`removeApp`); `renameFolder` moves the folder on disk first, then takes its tile out of the Dock and puts one back under the new name, in one job. Whether the folder is in the Dock is read from the Dock then, not from the `DockFolder` value passed in, which can be from before the last reload. The new tile goes where the old one was in the Dock, not at the end. `deleteFolder` also deletes first and clears the default folder and the tile only once that worked. A name that starts with a dot or holds a slash is refused (`FolderNameError`): the dot hides the folder from the list, the slash moves it into another folder or out of the app's. Removing an app also removes its typed name from `.labels`, or the app added back later got it again. Icons are cached per app with the date of its `Contents/Info.plist` (`AppEntry.iconStamp`), so an app that updates its icon is drawn again, in the main window and in the popup. External drives are switched on or off by volume UUID (`VolumeScanSettings.volumeChoicesKey`); the switch by name from before 2026-12-21 still counts for a drive with no choice of its own. The Dock work queue draws the icon off the main thread and restarts the Dock once, when the queue empties (see the Dock integration notes).
+`FolderStore` asks `DockController.refreshIcon(forFolderAt:)` after a change to a folder in the Dock (`saveGridConfig`, `reorderApps`, `addApp`/`removeApp`). The Per row and Per page menus also send the value they already show, so their setters skip it: until 2026-12-22 that restarted the Dock for nothing, and could change the page size. `renameFolder` moves the folder on disk first, then takes its tile out of the Dock and puts one back under the new name, in one job. Whether the folder is in the Dock is read from the Dock then, not from the `DockFolder` value passed in, which can be from before the last reload. The new tile goes where the old one was in the Dock, not at the end. `deleteFolder` also deletes first and clears the default folder and the tile only once that worked. A name that starts with a dot or holds a slash is refused (`FolderNameError`): the dot hides the folder from the list, the slash moves it into another folder or out of the app's. Removing an app also removes its typed name from `.labels`, or the app added back later got it again. Icons are cached per app with the date of its `Contents/Info.plist` (`AppEntry.iconStamp`), so an app that updates its icon is drawn again, in the main window and in the popup. The Dock work queue draws the icon off the main thread and restarts the Dock once, when the queue empties (see the Dock integration notes).
 
 ### macOS Sequoia / Cryptex symlinks
 
-System apps like Safari, Mail, and Maps live behind Cryptex symlinks on macOS 15+. URL-based `FileManager.contentsOfDirectory(at:includingPropertiesForKeys:)` silently skips these. `AppDiscovery.swift` uses the string-based `contentsOfDirectory(atPath:)` API instead, and `AppEntry.cachedIcon` + `AppPickerView.PickerApp.init` both call `.resolvingSymlinksInPath()` before reading the icon so Cryptex-mounted apps return the correct appearance-aware artwork. The picker's "Added" mark and its open-panel duplicate check compare `AppDiscovery.identityPath(of:)` on both sides: the scan lists `/Applications/Safari.app`, a folder's link resolves to `/System/Cryptexes/App/...` and the open panel can return the `/System/Volumes/Preboot/...` path, and only a full symlink resolution brings all three to one string. Compared unresolved, Safari was never marked Added (fixed 2026-12-21). See BrandBook section 22.
+System apps like Safari, Mail, and Maps live behind Cryptex symlinks on macOS 15+. URL-based `FileManager.contentsOfDirectory(at:includingPropertiesForKeys:)` silently skips these. `AppScan.swift` uses the string-based `contentsOfDirectory(atPath:)` API instead, and `AppEntry.cachedIcon` + `AppPickerView.PickerApp.init` both resolve the symlinks before reading the icon so Cryptex-mounted apps return the correct appearance-aware artwork. The picker's "Added" mark and its open-panel duplicate check compare `AppDiscovery.identityPath(of:)` on both sides: the scan lists `/Applications/Safari.app`, a folder's link resolves to `/System/Cryptexes/App/...` and the open panel can return the `/System/Volumes/Preboot/...` path, and only a full symlink resolution brings all three to one string. Compared unresolved, Safari was never marked Added (fixed 2026-12-21). See BrandBook section 22.
 
 ### App discovery and external drives
 
-`AppDiscovery.installedApps()` walks four fixed paths (`/Applications`, `/System/Applications`,
-`~/Applications`, Xcode's bundled apps) with no depth limit, plus every mounted external volume
+`AppScan.apps(in:on:)` walks four fixed paths (`/Applications`, `/System/Applications`,
+`~/Applications`, Xcode's bundled apps) with no depth limit, plus every external volume switched on,
 capped at three levels below the volume root. The cap is what makes scanning a volume safe at
-all: a drive is a whole filesystem, not a curated `/Applications`.
+all: a drive is a whole filesystem, not a curated `/Applications`. Links are followed. Two paths with
+the same real path are one app, listed under the path found first.
 
-Volumes are filtered on resource keys, and each exclusion earns its place: the root filesystem is
+Volumes are filtered on resource keys (`AppScan.externalVolumes()`), and each exclusion earns its place: the root filesystem is
 already covered by the fixed paths, a non-local volume would let `contentsOfDirectory` block for
 as long as a network server takes to answer, and non-browsable or internal volumes are not what
 "external drive" promises. `Backups.backupdb` is never descended into. `VolumeScanSettings`
-(same file) holds the master switch, default on, and the per-volume exclusions, keyed by volume
-NAME so the choice survives unplugging the drive.
+holds the master switch, default on, and one choice per drive by volume UUID, so it survives
+unplugging or renaming the drive. The switch by name from before 2026-12-21 still counts for a drive
+with no choice of its own. Two drives with one name show their mount folder in Settings.
 
-The scan is `@concurrent` (`AppDiscovery.installedApps()`), awaited from the picker's `.task`
-at its user-initiated priority; it used to run synchronously in `.onAppear`, which froze the
-sheet. `Choose Apps` in the picker is an `NSOpenPanel` and is the
+The scan (`AppDiscovery.installedApps()`) and the drive list in Settings (`ExternalDrive.mounted()`)
+are `@concurrent`: a sleeping drive or a server that stopped answering holds them for as long as it
+takes. The picker awaits the scan from its `.task`, so closing the sheet stops it; it used to run
+synchronously in `.onAppear`, which froze the sheet. `Choose Apps` in the picker is an `NSOpenPanel` and is the
 answer to anything the scan cannot reach, so do not raise the depth cap to chase a stray case.
 
 ### The app has no menu bar icon, and the MenuBarExtra scene must stay
@@ -188,7 +251,7 @@ Deleting that scene as cleanup breaks all three.
 
 ### Arranging the grid (iPhone / Launchpad model)
 
-`AppGridCarousel` in `FolderDetailView.swift` reorders with Apple's own drag to reorder
+`AppGridCarousel.swift` reorders with Apple's own drag to reorder
 (BrandBook 7.18): `.reorderable()` on the icons and `.reorderContainer(for:)` on the grid. Holding
 an app (380ms) or pressing **Arrange** starts arranging: icons wiggle, remove badges appear (only
 then), and the hold goes straight on into the drag without letting go (`GridPressNSView`). The
@@ -230,8 +293,9 @@ Rows have no hover state (BrandBook 7.5): every row shows its tools, the Dock to
 
 What runs off the main actor says so with `nonisolated`, and each one is there because a
 `@concurrent` function calls it: `DockFoldersPath`, `GridConfig`, `LauncherGenerator` (launch-time
-`maintainLaunchers()`), `AppDiscovery` and `VolumeScanSettings` (picker scan), `IconGenerator`
-(icon redraw), plus the `Shape` types SwiftUI calls off the main actor. Anything that touches
+`maintainLaunchers(for:)`), `AppDiscovery`, `AppScan`, `ExternalDrive` and `VolumeScanSettings`
+(picker scan, drive list), `IconGenerator` and the `rowCount` it uses (icon redraw), the two paths in
+`SystemAccess`, plus the `Shape` types SwiftUI calls off the main actor. Anything that touches
 `NSApp`, a window or a view stays on the main actor. No code uses `Task.detached`.
 
 Main-thread callbacks enter the main actor without a hop. The `NSApplicationDelegate` methods are
@@ -241,10 +305,10 @@ main-actor, and the launch methods do their work before they return, so
 AppKit's own reopen handling, the order it has always had. The Darwin
 notification callback (the Darwin center calls back on the main thread, measured for a post from
 the main thread, another thread and another process) and the Dock click event tap (its run loop
-source is on the main run loop) use `MainActor.assumeIsolated`. So do the two run-loop timers, the
-popup's 200ms pointer check and the hourly update tick, added to `RunLoop.main` in the `.default`
-mode, as `Timer.scheduledTimer` scheduled them. Keep them run-loop timers in `.default`: they pause
-while AppKit tracks an event (an open menu, a live resize), and a `Task.sleep` loop would not. The
+source is on the main run loop) use `MainActor.assumeIsolated`. So does the popup's 200ms pointer
+check, a run-loop timer in the `.default` mode. Keep it one: it pauses while AppKit tracks an event
+(an open menu, a live resize), and a `Task.sleep` loop would not. The hourly update tick is the one
+that hops: a `Timer.scheduledTimer` that starts a `Task`, since nothing waits for it. The
 wake listener is the typed `NSWorkspace.DidWakeMessage` observer; its token is stored, because an
 observation ends when its token is released.
 
@@ -254,14 +318,24 @@ observation ends when its token is released.
 ### Update check
 
 `UpdateChecker` (Services) is the app's only network traffic: once a day, a `GET` to GitHub's
-`releases/latest` for this repo, with the app's name and version as the User-Agent and nothing
-else. An hourly timer checks whether a day has passed since the last *successful* check, so a
-failure retries within the hour and a Mac that slept through the mark checks soon after waking.
-Tags are compared numerically per component (`1.0.10` is newer than `1.0.9`). A newer version
-sets `status = .available`, which shows a row in the sidebar and in Settings, and posts one
-notification per version (`notifiedUpdateVersion`). The notification permission is requested
-only then, never at first launch. Links open only for `https://github.com`. The sidebar shows the update row only while a newer
-release is out; the switch, last result (`UpdateChecker.statusText`) and Check Now are in Settings only. No self-install: the
+`releases/latest` for this repo (`AppIdentity.repoSlug`), with the app's name and version as the
+User-Agent and nothing else. An hourly timer checks whether a day has passed since the last
+*successful* check, so a failure retries within the hour and a Mac that slept through the mark checks
+soon after waking. The timer exists only while the check is on: the switch in Settings calls
+`refreshSchedule()`.
+
+Tags are compared numerically per component (`1.0.10` is newer than `1.0.9`), and a tag that does not
+parse is never offered. A newer version sets `available`, which shows a row in the sidebar and a
+Download button in Settings, and posts one notification per version (`notifiedUpdateVersion`). The
+notification permission is requested only then, never at first launch, and a no counts for that version.
+Links open only for `https://github.com`.
+
+`available` is kept apart from `status` and is stored (`availableUpdate`). Only a successful check
+changes it, so a failed check and a restart leave a known update on screen; until 2026-12-22 it was
+part of `status`, and both took it away. Switching the check off clears it and the time of the last
+check, so switching it on again asks at once.
+
+The sidebar shows the update row only while a newer release is out; the switch, last result (`UpdateChecker.statusText`) and Check Now are in Settings only. No self-install: the
 app is not notarized, so updating stays the manual README flow. The README's Network row and
 Notifications section describe all of this; keep them true if the check changes.
 
@@ -273,10 +347,10 @@ previous one, or 404. The checker treats that as a failed check and retries.
 Folder name in the sidebar, folder name in the detail header, and per-app label in the grid all use the same flow:
 
 - `Text(...)` with `.onTapGesture(count: 2)` enters edit mode.
-- A `TextField` is shown with `@FocusState`, focused from the field's own `.onAppear` (brandbook 19; no delayed dispatch), and committed by `.onSubmit` (Return) and when it loses focus (an `onChange` of the focus state). Escape (`.onExitCommand`) ends the edit and keeps the old name in all three, the folder name, a grid label and a sidebar row (brandbook 19; until 2026-12-21 the folder name saved on Escape and the other two ignored it). The detail views install an `NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown)` click-outside monitor only while editing.
-- The monitor hit-tests the click against the focused field via `window.firstResponder` so clicks inside the field don't immediately resign focus.
+- A `TextField` is shown with `@FocusState`, focused from the field's own `.onAppear` (brandbook 19; no delayed dispatch), and committed by `.onSubmit` (Return) and when it loses focus (an `onChange` of the focus state). Escape (`.onExitCommand`) ends the edit and keeps the old name in all three, the folder name, a grid label and a sidebar row (brandbook 19; until 2026-12-21 the folder name saved on Escape and the other two ignored it).
+- `.clickAwayEndsEditing()` on the field (`ClickAwayEndsEditing.swift`) takes the focus from it on a left or right click outside, which saves the name. Until 2026-12-22 the sidebar's field had no such rule and stayed open. The edit ends as the button goes down, so nothing may move then: a sidebar row keeps its height while its field is open, or the click misses the button it was on in a row below. It watches clicks while the field is on screen and tests them against the field's own editor (`window.firstResponder`), so a click inside the field keeps the edit.
 
-Canonical implementation: `FolderDetailView.installClickOutsideMonitor()`. Mirror this rather than reinventing: `.background { Color.clear.onTapGesture {...} }` looks like it should work but is blocked by child interactive content.
+Use that modifier rather than reinventing it: `.background { Color.clear.onTapGesture {...} }` looks like it should work but is blocked by child interactive content.
 
 ## Code signing certificate (one-time per Mac)
 

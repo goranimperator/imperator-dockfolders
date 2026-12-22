@@ -21,7 +21,7 @@ RELEASE_BUILD_NUMBER = $(shell git rev-list --count HEAD | awk '{print $$1 + 1}'
 # xcodebuild needs full Xcode; a Command Line Tools-only xcode-select fails.
 export DEVELOPER_DIR ?= /Applications/Xcode.app/Contents/Developer
 
-.PHONY: check-version build dist release verify clean
+.PHONY: check-version build test dist release verify clean
 
 check-version:
 	@test -n "$(VERSION)" || { echo "Usage: make $(MAKECMDGOALS) VERSION=1.0.0"; exit 1; }
@@ -29,6 +29,11 @@ check-version:
 build:
 	xcodebuild -project $(PROJECT) -scheme $(SCHEME) -configuration Release \
 		-derivedDataPath $(DERIVED) build
+
+# Neither builds nor starts the app: the tests bring their own Dock and folders.
+test:
+	xcodebuild -project $(PROJECT) -scheme $(SCHEME) -destination 'platform=macOS,arch=arm64' \
+		-derivedDataPath $(DERIVED) test
 
 # Distributable zip. Touches nothing in git, nothing on the remote.
 dist: check-version build

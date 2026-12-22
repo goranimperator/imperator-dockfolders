@@ -12,8 +12,6 @@ struct FolderListView: View {
     /// field would vanish and commit through it.
     @State private var editingFolderID: String?
     @State private var editedName: String = ""
-    /// Why the last rename or delete failed, shown in an alert.
-    @State private var failure: (title: String, message: String)?
     @FocusState private var isRenameFieldFocused: Bool
 
     /// Brandbook 7.18, the house settle, for the VoiceOver moves.
@@ -89,7 +87,7 @@ struct FolderListView: View {
                             selectedFolder = nil
                         }
                     } catch {
-                        failure = ("Could not delete the DockFolder", error.localizedDescription)
+                        store.failure = .init("Could not delete the DockFolder", error)
                     }
                 }
             }
@@ -97,14 +95,6 @@ struct FolderListView: View {
             if let folder = folderToDelete {
                 Text("The DockFolder \"\(folder.name)\" and all shortcuts in it will be deleted. The original apps are not affected.")
             }
-        }
-        .alert(failure?.title ?? "", isPresented: Binding(
-            get: { failure != nil },
-            set: { if !$0 { failure = nil } }
-        )) {
-            Button("OK") { failure = nil }
-        } message: {
-            Text(failure?.message ?? "")
         }
     }
 
@@ -243,7 +233,7 @@ struct FolderListView: View {
                 selectedFolder = store.folders.first { $0.name == trimmed }
             }
         } catch {
-            failure = ("Could not rename the DockFolder", error.localizedDescription)
+            store.failure = .init("Could not rename the DockFolder", error)
         }
     }
 }

@@ -6,8 +6,6 @@ struct FolderDetailView: View {
     @Environment(FolderStore.self) private var store
     @State private var isEditing = false
     @State private var editedName: String = ""
-    /// Why the last rename failed, shown in an alert.
-    @State private var renameError: String?
     @State private var showAppPicker = false
     @FocusState private var isNameFieldFocused: Bool
     @State private var isArranging = false
@@ -42,7 +40,7 @@ struct FolderDetailView: View {
                     removeFrom: "DockFolder",
                     isArranging: $isArranging,
                     onRemove: { app in
-                        try? store.removeApp(from: folder, app: app, refreshDock: !isArranging)
+                        store.removeApp(from: folder, app: app, refreshDock: !isArranging)
                     },
                     onReorder: { newOrder in
                         store.reorderApps(in: folder, to: newOrder, refreshDock: !isArranging)
@@ -74,14 +72,6 @@ struct FolderDetailView: View {
         }
         .sheet(isPresented: $showAppPicker) {
             AppPickerView(folder: folder)
-        }
-        .alert("Could not rename the DockFolder", isPresented: Binding(
-            get: { renameError != nil },
-            set: { if !$0 { renameError = nil } }
-        )) {
-            Button("OK") { renameError = nil }
-        } message: {
-            Text(renameError ?? "")
         }
     }
 
@@ -182,7 +172,7 @@ struct FolderDetailView: View {
             selectedFolder = store.folders.first { $0.name == trimmed }
         } catch {
             // The selection stays on the folder, under its old name.
-            renameError = error.localizedDescription
+            store.failure = .init("Could not rename the DockFolder", error)
         }
     }
 

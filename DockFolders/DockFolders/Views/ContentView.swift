@@ -23,6 +23,7 @@ struct ContentView: View {
     static let minimumSize = CGSize(width: sidebarMaxWidth + 1 + detailMinWidth, height: 500)
 
     var body: some View {
+        @Bindable var store = store
         HSplitView {
             VStack(spacing: 0) {
                     FolderListView(selectedFolder: $selectedFolder)
@@ -85,6 +86,12 @@ struct ContentView: View {
             }
         } message: {
             Text("All custom labels will be removed and every app will revert to its original name in every DockFolder. This action cannot be undone.")
+        }
+        // A change that could not be made. New DockFolder and Add Apps show theirs in their own sheets.
+        .alert(store.failure?.title ?? "", item: $store.failure) { _ in
+            Button("OK") { }
+        } message: { failure in
+            Text(failure.message)
         }
         .onChange(of: store.folders) { _, newFolders in
             if let sel = selectedFolder {

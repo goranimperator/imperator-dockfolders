@@ -298,9 +298,224 @@ final class DockTests {
         try #require(try namesOnDisk(in: "Dev").filter(["Delta", "Epsilon", "Gamma"].contains) != ["Delta", "Epsilon", "Gamma"])
         #expect(try names(in: "Dev") == ["Zulu", "Beta", "Alpha", "Delta", "Epsilon", "Gamma"])
 
-        try store.removeApp(from: try folder("Dev"), app: try folder("Dev").apps[1])
+        store.removeApp(from: try folder("Dev"), app: try folder("Dev").apps[1])
         try add("Beta")
         #expect(try names(in: "Dev") == ["Zulu", "Alpha", "Delta", "Epsilon", "Gamma", "Beta"])
+    }
+
+    // MARK: - Saving
+
+    enum Change: String, CaseIterable {
+        case appOrder = "Could not save the order of the apps"
+        case gridSize = "Could not save the grid size"
+        case typedName = "Could not save the app name"
+        case resetNames, resetAllNames = "Could not reset the app names"
+        case removedApp = "Could not remove Beta"
+
+        var alertTitle: String { self == .resetNames ? Change.resetAllNames.rawValue : rawValue }
+
+        /// The file the change writes. The others take something away, which the folder must allow.
+        var file: String? {
+            switch self {
+            case .appOrder: ".apporder"
+            case .gridSize: ".gridconfig"
+            case .typedName: ".labels"
+            case .resetNames, .resetAllNames, .removedApp: nil
+            }
+        }
+    }
+
+    private func make(_ change: Change, in name: String) throws {
+        let folder = try folder(name)
+        switch change {
+        case .appOrder: store.reorderApps(in: folder, to: folder.apps.reversed())
+        case .gridSize: store.saveGridConfig(for: folder, config: GridConfig(columns: 5, itemsPerPage: 10))
+        case .typedName: store.saveLabel(for: folder, appFilename: "Beta.app", label: "Yours")
+        case .resetNames: store.resetAllLabels(for: folder)
+        case .resetAllNames: store.resetAllLabelsAcrossFolders()
+        case .removedApp: store.removeApp(from: folder, app: try #require(folder.apps.first { $0.name == "Beta" }))
+        }
+    }
+
+    /// A folder with two apps, arranged, with a grid size of its own and a typed name.
+    private func addFolderWithEveryFile(_ name: String, inDock: Bool = true) async throws -> DockFolder {
+        let new = try await addFolder(name, inDock: false)
+        #expect(store.addApps(to: new, appURLs: try ["Alpha", "Beta"].map { try makeApp("\($0).app") }).isEmpty)
+        store.reorderApps(in: try folder(name), to: try folder(name).apps)
+        store.saveGridConfig(for: try folder(name), config: GridConfig(columns: 2, itemsPerPage: 4))
+        store.saveLabel(for: new, appFilename: "Alpha.app", label: "Mine")
+        if inDock {
+            store.toggleDock(for: try folder(name))
+            try await settle()
+        }
+        return try folder(name)
+    }
+
+    /// Everything a folder's own files say, and the names of its links.
+    private func contents(of folder: DockFolder) throws -> [String: Data] {
+        try FileManager.default.contentsOfDirectory(atPath: folder.url.fileSystemPath).reduce(into: [:]) { all, name in
+            guard name != "Icon\r" else { return }
+            all[name] = name.hasSuffix(".app") ? Data() : try Data(contentsOf: folder.url.appending(path: name))
+        }
+    }
+
+    private func setMode(_ mode: Int, of url: URL) throws {
+        try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: url.fileSystemPath)
+    }
+
+    /// The change was gone after the next reload, without a word, and the Dock restarted for it.
+    @Test(arguments: Change.allCases)
+    func aChangeThatCannotBeSavedIsTold(_ change: Change) async throws {
+        let dev = try await addFolderWithEveryFile("Dev")
+        let before = try contents(of: dev), restarts = TestDock.restarts
+        let refusing = change.file.map { dev.url.appending(path: $0) } ?? dev.url
+        try setMode(change.file == nil ? 0o500 : 0o400, of: refusing)
+        defer { try? setMode(0o700, of: refusing) }
+
+        try make(change, in: "Dev")
+        let failure = try #require(store.failure)
+        #expect(failure.title == change.alertTitle)
+        #expect(failure.message.contains(change == .removedApp ? "Beta" : change.file ?? ".labels"), "\(failure.message)")
+        #expect(try contents(of: dev) == before)
+        #expect(try folder("Dev") == dev)
+        try await settle()
+        #expect(TestDock.restarts == restarts)
+    }
+
+    @Test func changesThatWorkTellNothing() async throws {
+        let dev = try await addFolderWithEveryFile("Dev", inDock: false)
+        for change in Change.allCases { try make(change, in: "Dev") }
+        // Nothing left to reset, and a link that was taken away in the Finder.
+        store.resetAllLabels(for: dev)
+        let stale = try folder("Dev")
+        try FileManager.default.removeItem(at: stale.apps[0].localURL)
+        store.removeApp(from: try folder("Dev"), app: stale.apps[0])
+        #expect(store.failure?.title == nil)
+        #expect(try folder("Dev").apps.isEmpty)
+    }
+
+    /// One folder that refuses must not keep the others from it.
+    @Test func resetAllNamesGoesOnPastAFolderThatRefuses() async throws {
+        let dev = try await addFolderWithEveryFile("Dev", inDock: false)
+        let work = try await addFolderWithEveryFile("Work", inDock: false)
+        try setMode(0o500, of: dev.url)
+        defer { try? setMode(0o700, of: dev.url) }
+        countChanges { _ = self.store.hasAnyCustomLabels() }
+
+        store.resetAllLabelsAcrossFolders()
+        #expect(store.failure?.title == Change.resetAllNames.alertTitle)
+        #expect(DockFoldersPath.loadLabels(in: dev.url) == ["Alpha.app": "Mine"])
+        #expect(DockFoldersPath.loadLabels(in: work.url) == [:])
+        #expect(changes == 1)
+    }
+
+    /// A write cut short, by a full disk or a crash, left an empty file: the order or the names were
+    /// gone. A second name for each file shows whether its old text was ever touched.
+    @Test func aFileIsReplacedWhole() async throws {
+        let dev = try await addFolderWithEveryFile("Dev", inDock: false)
+        try await addFolder("Work", inDock: false)
+        store.reorderFolders(to: store.folders)
+        let base = DockFoldersPath.baseURL
+        let files = [".apporder", ".gridconfig", ".labels"].map { dev.url.appending(path: $0) } + [base.appending(path: ".folderorder")]
+        let old = try files.map { try Data(contentsOf: $0) }
+        let kept = files.map { Self.disk.appending(path: "kept\($0.lastPathComponent)") }
+        for (file, second) in zip(files, kept) { try FileManager.default.linkItem(at: file, to: second) }
+
+        for change in [Change.appOrder, .gridSize, .typedName] { try make(change, in: "Dev") }
+        store.reorderFolders(to: store.folders.reversed())
+        #expect(store.failure?.title == nil)
+        for (n, file) in files.enumerated() {
+            #expect(try Data(contentsOf: kept[n]) == old[n], "\(file.lastPathComponent) was written over")
+            #expect(try Data(contentsOf: file) != old[n])
+        }
+    }
+
+    /// Replaced whole, it would come back with the one new name in it.
+    @Test func aFileThatCannotBeReadIsNotReplaced() async throws {
+        let dev = try await addFolderWithEveryFile("Dev", inDock: false)
+        let labels = dev.url.appending(path: ".labels")
+        try setMode(0o000, of: labels)
+        var system = ""
+        do { try Data().write(to: labels) } catch { system = error.localizedDescription }
+
+        store.saveLabel(for: dev, appFilename: "Beta.app", label: "Yours")
+        try setMode(0o600, of: labels)
+        #expect(DockFoldersPath.loadLabels(in: dev.url) == ["Alpha.app": "Mine"])
+        #expect(store.failure?.message == system)
+    }
+
+    /// A file edited by hand, or cut short by an older version. A grid of 0 would trap at launch.
+    @Test(arguments: ["", "[", #"{"columns":0,"itemsPerPage":0}"#])
+    func aDamagedFileIsNoHindrance(text: String) async throws {
+        let dev = try await addFolderWithEveryFile("Dev", inDock: false)
+        try await addFolder("Alpha", inDock: false)
+        store.reorderFolders(to: store.folders.reversed())
+        for file in [".apporder", ".gridconfig", ".labels"] { try Data(text.utf8).write(to: dev.url.appending(path: file)) }
+        try Data(text.utf8).write(to: DockFoldersPath.baseURL.appending(path: ".folderorder"))
+
+        store.reload()
+        #expect(store.folders.map(\.name) == ["Alpha", "Dev"])
+        #expect(try names(in: "Dev") == ["Alpha", "Beta"])
+        #expect(try folder("Dev").gridConfig == (text.hasPrefix("{") ? GridConfig(columns: 1, itemsPerPage: 1) : .default))
+        #expect(!store.hasAnyCustomLabels())
+        for change in Change.allCases { try make(change, in: "Dev") }
+        #expect(store.failure?.title == nil)
+    }
+
+    @Test func foldersThatCannotBeReorderedStayPut() async throws {
+        for name in ["Dev", "Work"] { try await addFolder(name, inDock: false) }
+        store.reorderFolders(to: store.folders)
+        let order = DockFoldersPath.baseURL.appending(path: ".folderorder")
+        try setMode(0o400, of: order)
+        defer { try? setMode(0o600, of: order) }
+
+        store.reorderFolders(to: store.folders.reversed())
+        #expect(store.failure?.title == "Could not save the order of the DockFolders")
+        #expect(store.folders.map(\.name) == ["Dev", "Work"])
+    }
+
+    /// The folder has its new name by then, so the rest of the rename must go on.
+    @Test func aRenameGoesThroughWhenTheOrderCannotBeSaved() async throws {
+        let dev = try await addFolder("Dev")
+        store.reorderFolders(to: store.folders)
+        let order = DockFoldersPath.baseURL.appending(path: ".folderorder").fileSystemPath
+        try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: order)
+        defer { try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: order) }
+
+        try store.renameFolder(dev, to: "Work")
+        #expect(store.failure?.title == "Could not save the order of the DockFolders")
+        try await settle()
+        #expect(store.folders.map(\.name) == ["Work"])
+        #expect(TestDock.tiles == ["Work.app"])
+    }
+
+    @Test func appsAreAddedWhenTheirOrderCannotBeSaved() async throws {
+        let dev = try await addFolderWithEveryFile("Dev", inDock: false)
+        try setMode(0o400, of: dev.url.appending(path: ".apporder"))
+        #expect(store.addApps(to: dev, appURLs: [try makeApp("Gamma.app")]).isEmpty)
+        #expect(try names(in: "Dev") == ["Alpha", "Beta", "Gamma"])
+        #expect(store.failure?.title == Change.appOrder.alertTitle)
+    }
+
+    /// The app is gone from the folder, and that is what was asked for.
+    @Test func anAppIsRemovedWhenItsTypedNameCannotBe() async throws {
+        let dev = try await addFolderWithEveryFile("Dev", inDock: false)
+        // Two names, so the file has to be written and not just taken away.
+        store.saveLabel(for: dev, appFilename: "Beta.app", label: "Yours")
+        try setMode(0o400, of: dev.url.appending(path: ".labels"))
+        store.removeApp(from: dev, app: dev.apps[0])
+        #expect(try names(in: "Dev") == ["Beta"])
+        #expect(store.failure?.title == nil)
+    }
+
+    /// Its link leads nowhere, so a check that follows it finds nothing to remove.
+    @Test func aMissingAppCanBeRemoved() async throws {
+        let dev = try await addFolderWithEveryFile("Dev", inDock: false)
+        try FileManager.default.removeItem(at: dev.apps[0].url)
+        store.removeApp(from: dev, app: try folder("Dev").apps[0])
+        #expect(try names(in: "Dev") == ["Beta"])
+        #expect(try contents(of: dev)[".labels"] == nil, "the file goes with the last name")
+        #expect(store.failure?.title == nil)
     }
 
     // MARK: - The same in the list, the popup and the Dock icon

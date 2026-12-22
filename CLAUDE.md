@@ -71,6 +71,17 @@ Those are checked by hand: build, deploy, restart, click around.
 
 `FolderStore.reload()` rebuilds the in-memory `DockFolder` list from disk; every mutation writes through and reloads. Typed names are the exception: `.labels` is no part of `DockFolder`, so a new one reloads nothing, and a view that shows or counts them reads `labelsRevision` to be told. `DockFoldersPath` enum lives inside `FolderStore.swift` and is the only place that knows about file paths or JSON shape; the directory above it all comes from `SystemAccess`.
 
+Every file is written whole or not at all (`DockFoldersPath.save`, `.atomic`). A plain write emptied
+the file first, so on a full disk 100 typed names were gone (tried on a small disk image,
+2026-12-22). `save` refuses a file it may not write: `.atomic` alone would replace it, and a `.labels`
+that cannot be read would come back with one name in it. A change to these files goes through
+`FolderStore.attempt`, which puts one that fails in `failure`. Rename and delete throw, and the views
+put the error there too. `ContentView` has the alert for it. New DockFolder and Add Apps show their
+errors in their own sheets, and a typed name that cannot be taken away with its app is left without a
+word. A change that could not be saved draws no icon and asks for no Dock restart, and the window goes
+on showing what is saved. After a rename or Add Apps where only the order could not be saved, the rest
+of the change stands. A failed write to the Dock's own list still says nothing.
+
 `DockFoldersPath.apps(in:)` is the one order of a folder's apps, for the list, the popup and the Dock
 icon: `.apporder` first, then the rest as the disk lists them, or by name when the folder was never
 arranged. It leaves out an alias that leads nowhere and a second link to the same app. A symlink to an

@@ -7,33 +7,50 @@ import Observation
 nonisolated enum DockFoldersPath {
     static let baseURL = SystemAccess.applicationSupport.appending(path: "DockFolders", directoryHint: .checkFileSystem)
 
+    /// The app's own files: three in each folder, and the sidebar's order beside the folders.
+    enum File: String {
+        case labels = ".labels", grid = ".gridconfig", order = ".apporder", folderOrder = ".folderorder"
+
+        func url(in folderURL: URL) -> URL { folderURL.appending(path: rawValue, directoryHint: .checkFileSystem) }
+    }
+
     static func loadLabels(in folderURL: URL) -> [String: String] {
-        let file = folderURL.appending(path: ".labels", directoryHint: .checkFileSystem)
-        guard let data = try? Data(contentsOf: file),
-              let dict = try? JSONDecoder().decode([String: String].self, from: data) else {
-            return [:]
-        }
-        return dict
+        read(.labels, in: folderURL) ?? [:]
     }
 
     static func loadGridConfig(in folderURL: URL) -> GridConfig {
-        let file = folderURL.appending(path: ".gridconfig", directoryHint: .checkFileSystem)
-        guard let data = try? Data(contentsOf: file),
-              let config = try? JSONDecoder().decode(GridConfig.self, from: data) else {
-            return .default
-        }
+        guard let config: GridConfig = read(.grid, in: folderURL) else { return .default }
         // A hand-edited 0 would trap every grid and icon drawing at launch.
         return GridConfig(columns: max(config.columns, 1), itemsPerPage: max(config.itemsPerPage, 1))
     }
 
     /// The link names in `.apporder`. Empty when the folder was never arranged.
     static func loadOrder(in folderURL: URL) -> [String] {
-        let file = folderURL.appending(path: ".apporder", directoryHint: .checkFileSystem)
-        guard let data = try? Data(contentsOf: file),
-              let list = try? JSONDecoder().decode([String].self, from: data) else {
-            return []
+        read(.order, in: folderURL) ?? []
+    }
+
+    static func loadFolderOrder() -> [String] {
+        read(.folderOrder, in: baseURL) ?? []
+    }
+
+    /// Nil for a file that is missing or damaged.
+    private static func read<Value: Decodable>(_ file: File, in folderURL: URL) -> Value? {
+        (try? Data(contentsOf: file.url(in: folderURL))).flatMap { try? JSONDecoder().decode(Value.self, from: $0) }
+    }
+
+    /// Writes the whole file or leaves the old one as it was: on a full disk a plain write left it
+    /// empty. Refuses a file it may not write, which `.atomic` would replace.
+    static func save(_ value: some Encodable, as file: File, in folderURL: URL) throws {
+        let url = file.url(in: folderURL), path = url.fileSystemPath
+        if FileManager.default.fileExists(atPath: path), !FileManager.default.isWritableFile(atPath: path) {
+            throw CocoaError(.fileWriteNoPermission, userInfo: [NSFilePathErrorKey: path])
         }
-        return list
+        try JSONEncoder().encode(value).write(to: url, options: .atomic)
+    }
+
+    /// Removes a file or a link. One that is gone already is no error.
+    static func remove(_ url: URL) throws {
+        do { try FileManager.default.removeItem(at: url) } catch CocoaError.fileNoSuchFile {}
     }
 
     /// The folder's links with the apps they stand for, in the one order the list, the popup and
@@ -91,6 +108,31 @@ final class FolderStore {
     /// part of `DockFolder`, so a new one changes nothing in `folders` and needs no
     /// reload. What shows or counts labels reads this to be told.
     private(set) var labelsRevision = 0
+
+    /// The last change that did not work, for the alert in the main window.
+    var failure: Failure?
+
+    struct Failure {
+        let title: String
+        let message: String
+
+        init(_ title: String, _ error: any Error) {
+            self.title = title
+            message = error.localizedDescription
+        }
+    }
+
+    /// Makes a change on disk. False when it did not work, and then the alert says why.
+    @discardableResult
+    private func attempt(_ title: String, _ change: () throws -> Void) -> Bool {
+        do {
+            try change()
+            return true
+        } catch {
+            failure = Failure(title, error)
+            return false
+        }
+    }
 
     @ObservationIgnored private let fm = FileManager.default
 
@@ -182,7 +224,7 @@ final class FolderStore {
                 return DockFolder(id: folderURL.fileSystemPath, name: name, apps: apps, isInDock: isInDock, gridConfig: gridConfig)
             }
 
-        let savedOrder = loadFolderOrder()
+        let savedOrder = DockFoldersPath.loadFolderOrder()
         if savedOrder.isEmpty {
             folders = allFolders.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         } else {
@@ -202,20 +244,17 @@ final class FolderStore {
         (DockFoldersPath.apps(in: folderURL) ?? []).map { AppEntry(localURL: $0.link, resolvedURL: $0.app) }
     }
 
-    private func saveOrder(_ links: [String], in folderURL: URL) {
-        let orderFile = folderURL.appending(path: ".apporder", directoryHint: .checkFileSystem)
-        if let data = try? JSONEncoder().encode(links) {
-            try? data.write(to: orderFile)
-        }
+    @discardableResult
+    private func saveOrder(_ links: [String], in folderURL: URL) -> Bool {
+        attempt("Could not save the order of the apps") { try DockFoldersPath.save(links, as: .order, in: folderURL) }
     }
 
     func saveLabel(for folder: DockFolder, appFilename: String, label: String?) {
-        writeLabel(in: folder.url, appFilename: appFilename, label: label)
+        attempt("Could not save the app name") { try writeLabel(in: folder.url, appFilename: appFilename, label: label) }
     }
 
     /// Sets or clears one app's typed name in the folder's `.labels`.
-    private func writeLabel(in folderURL: URL, appFilename: String, label: String?) {
-        let file = folderURL.appending(path: ".labels", directoryHint: .checkFileSystem)
+    private func writeLabel(in folderURL: URL, appFilename: String, label: String?) throws {
         var labels = DockFoldersPath.loadLabels(in: folderURL)
         if let label = label, !label.isEmpty {
             labels[appFilename] = label
@@ -223,23 +262,27 @@ final class FolderStore {
             labels.removeValue(forKey: appFilename)
         }
         if labels.isEmpty {
-            try? fm.removeItem(at: file)
-        } else if let data = try? JSONEncoder().encode(labels) {
-            try? data.write(to: file)
+            try DockFoldersPath.remove(DockFoldersPath.File.labels.url(in: folderURL))
+        } else {
+            try DockFoldersPath.save(labels, as: .labels, in: folderURL)
         }
         labelsRevision += 1
     }
 
     func resetAllLabels(for folder: DockFolder) {
-        let file = folder.url.appending(path: ".labels", directoryHint: .checkFileSystem)
-        try? fm.removeItem(at: file)
-        labelsRevision += 1
+        resetLabels(in: [folder])
     }
 
     func resetAllLabelsAcrossFolders() {
+        resetLabels(in: folders)
+    }
+
+    /// Goes on past a folder that refuses.
+    private func resetLabels(in folders: [DockFolder]) {
         for folder in folders {
-            let file = folder.url.appending(path: ".labels", directoryHint: .checkFileSystem)
-            try? fm.removeItem(at: file)
+            attempt("Could not reset the app names") {
+                try DockFoldersPath.remove(DockFoldersPath.File.labels.url(in: folder.url))
+            }
         }
         labelsRevision += 1
     }
@@ -250,12 +293,9 @@ final class FolderStore {
     }
 
     func saveGridConfig(for folder: DockFolder, config: GridConfig) {
-        let file = folder.url.appending(path: ".gridconfig", directoryHint: .checkFileSystem)
-        if let data = try? JSONEncoder().encode(config) {
-            try? data.write(to: file)
-        }
+        let saved = attempt("Could not save the grid size") { try DockFoldersPath.save(config, as: .grid, in: folder.url) }
 
-        if folder.isInDock {
+        if saved && folder.isInDock {
             DockController.shared.refreshIcon(forFolderAt: folder.url)
         }
 
@@ -263,27 +303,13 @@ final class FolderStore {
     }
 
     func reorderFolders(to newOrder: [DockFolder]) {
-        folders = newOrder
-        saveFolderOrder()
+        if saveFolderOrder(newOrder.map(\.name)) { folders = newOrder }
     }
 
-    private func loadFolderOrder() -> [String] {
-        let file = Self.baseURL.appending(path: ".folderorder", directoryHint: .checkFileSystem)
-        guard let data = try? Data(contentsOf: file),
-              let list = try? JSONDecoder().decode([String].self, from: data) else {
-            return []
-        }
-        return list
-    }
-
-    private func saveFolderOrder() {
-        writeFolderOrder(folders.map { $0.name })
-    }
-
-    private func writeFolderOrder(_ names: [String]) {
-        let file = Self.baseURL.appending(path: ".folderorder", directoryHint: .checkFileSystem)
-        if let data = try? JSONEncoder().encode(names) {
-            try? data.write(to: file)
+    @discardableResult
+    private func saveFolderOrder(_ names: [String]) -> Bool {
+        attempt("Could not save the order of the DockFolders") {
+            try DockFoldersPath.save(names, as: .folderOrder, in: Self.baseURL)
         }
     }
 
@@ -293,15 +319,19 @@ final class FolderStore {
     /// moved icon. The editor calls `refreshDockIcon(forFolderAt:)` once when
     /// arranging ends instead.
     func reorderApps(in folder: DockFolder, to newOrder: [AppEntry], refreshDock: Bool = true) {
-        saveOrder(newOrder.map(\.localURL.lastPathComponent), in: folder.url)
-
-        if refreshDock && folder.isInDock {
-            DockController.shared.refreshIcon(forFolderAt: folder.url)
-        } else if !refreshDock {
-            unsettledFolders.insert(folder.url)
+        if saveOrder(newOrder.map(\.localURL.lastPathComponent), in: folder.url) {
+            appsChanged(in: folder, refreshDock: refreshDock)
         }
 
         reload()
+    }
+
+    private func appsChanged(in folder: DockFolder, refreshDock: Bool) {
+        if !refreshDock {
+            unsettledFolders.insert(folder.url)
+        } else if folder.isInDock {
+            DockController.shared.refreshIcon(forFolderAt: folder.url)
+        }
     }
 
     /// Regenerates a folder's icon and refreshes the Dock, if the folder is in
@@ -350,7 +380,7 @@ final class FolderStore {
         // The sidebar order is kept by name: the new name takes the old one's place,
         // or the reload below would list the folder as new, at the bottom. Written from
         // the order on screen, so a list that was still alphabetical keeps its place too.
-        writeFolderOrder(folders.map { $0.name == folder.name ? trimmed : $0.name })
+        saveFolderOrder(folders.map { $0.name == folder.name ? trimmed : $0.name })
         // The default folder is kept by name, so it follows the rename.
         if UserDefaults.standard.string(forKey: DefaultFolder.key) == folder.name {
             UserDefaults.standard.set(trimmed, forKey: DefaultFolder.key)
@@ -412,19 +442,13 @@ final class FolderStore {
     }
 
     /// `refreshDock: false` as for `reorderApps(in:to:refreshDock:)`.
-    func removeApp(from folder: DockFolder, app: AppEntry, refreshDock: Bool = true) throws {
-        try? fm.removeItem(at: app.localURL)
-        // Its typed name goes with it, or the app added back later would get it again.
-        // Asked of the link itself: `fileExists` follows it, and a link to a missing app reads as gone.
-        if (try? fm.attributesOfItem(atPath: app.localURL.fileSystemPath)) == nil,
-           DockFoldersPath.loadLabels(in: folder.url)[app.localURL.lastPathComponent] != nil {
-            writeLabel(in: folder.url, appFilename: app.localURL.lastPathComponent, label: nil)
-        }
-
-        if refreshDock && folder.isInDock {
-            DockController.shared.refreshIcon(forFolderAt: folder.url)
-        } else if !refreshDock {
-            unsettledFolders.insert(folder.url)
+    func removeApp(from folder: DockFolder, app: AppEntry, refreshDock: Bool = true) {
+        if attempt("Could not remove \(app.name)", { try DockFoldersPath.remove(app.localURL) }) {
+            // Its typed name goes with it, or the app added back later would get it again.
+            if DockFoldersPath.loadLabels(in: folder.url)[app.localURL.lastPathComponent] != nil {
+                try? writeLabel(in: folder.url, appFilename: app.localURL.lastPathComponent, label: nil)
+            }
+            appsChanged(in: folder, refreshDock: refreshDock)
         }
 
         reload()

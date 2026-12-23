@@ -8,8 +8,8 @@ import UserNotifications
 ///
 /// Once a day, it asks GitHub for the latest published release of this repo and
 /// compares its tag with the running version. That one request is the app's only
-/// network traffic, and nothing goes with it but the app's name and version as
-/// the User-Agent GitHub requires. A newer version shows in the settings and as
+/// network traffic. The app sends its name and version, as the User-Agent GitHub
+/// requires, and macOS adds the preferred languages. A newer version shows in the settings and as
 /// one macOS notification per version; clicking either opens the release page.
 /// Installing stays manual, as the README's Install section describes: this app
 /// is not notarized, so it does not replace itself.

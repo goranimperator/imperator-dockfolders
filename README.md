@@ -290,7 +290,7 @@ DockFolders/DockFolders/
     DockController.swift    reads/writes com.apple.dock persistent-apps
     DockClickListener.swift hears the clicks on the folders in the Dock
     LauncherGenerator.swift generates the launcher .app bundles
-    IconGenerator.swift     renders the 1024x1024 folder icons
+    IconGenerator.swift     draws the folder icons, in the ten sizes of an icon file
     AppDiscovery.swift      the apps the picker lists, and every app's icon
     AppScan.swift           searches the application directories and external drives (shared)
     VolumeScanSettings.swift which external drives are searched (shared)

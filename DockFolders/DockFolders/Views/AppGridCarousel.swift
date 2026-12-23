@@ -71,6 +71,10 @@ final class GridPressNSView: NSView {
     enum Phase { case down, dragged, up }
 
     var onPointer: ((Phase, CGPoint, TimeInterval) -> Bool)?
+    /// What Rename does for an app at a point, or nil where there is none.
+    var renameAt: ((CGPoint) -> (() -> Void)?)?
+    /// The same, for the menu that is open.
+    private var rename: (() -> Void)?
     private var monitor: Any?
 
     /// Whether a sheet or a modal window keeps clicks from the window's content.
@@ -92,7 +96,7 @@ final class GridPressNSView: NSView {
         }
         tracking = false
         guard window != nil else { return }
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]) { [weak self] event in
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown]) { [weak self] event in
             guard let self, let window = self.window, event.window === window else { return event }
             let point = self.convert(event.locationInWindow, from: nil)
             // A local monitor sees a click before the window turns it away, so a
@@ -104,6 +108,18 @@ final class GridPressNSView: NSView {
                 return event
             }
             switch event.type {
+            // With Control held, a click is a right-click.
+            case .rightMouseDown,
+                 .leftMouseDown where event.modifierFlags.contains(.control):
+                self.tracking = false
+                guard self.bounds.contains(point), let rename = self.renameAt?(point) else { break }
+                self.rename = rename
+                // The menu takes the click, so `ClickAwayEndsEditing` on an open name field may not see it.
+                window.makeFirstResponder(nil)
+                let menu = NSMenu()
+                menu.addItem(withTitle: "Rename", action: #selector(self.renameChosen), keyEquivalent: "").target = self
+                NSMenu.popUpContextMenu(menu, with: event, for: self)
+                return nil
             case .leftMouseDown:
                 self.tracking = self.bounds.contains(point)
                 if self.tracking { _ = self.onPointer?(.down, point, event.timestamp) }
@@ -118,6 +134,20 @@ final class GridPressNSView: NSView {
             return event
         }
     }
+
+    @objc private func renameChosen() {
+        window?.comeForwardForTyping()
+        rename?()
+    }
+}
+
+extension NSWindow {
+    /// Before a name field opens from a context menu: a right-click leaves another app in front, and
+    /// what is typed would go there.
+    func comeForwardForTyping() {
+        makeKeyAndOrderFront(nil)
+        NSApp.activate()
+    }
 }
 
 /// A weak reference to an AppKit view, for a SwiftUI view that needs the window it is in.
@@ -129,16 +159,17 @@ struct GridPressOverlay: NSViewRepresentable {
     /// Gets the view, which spans the grid on screen, for turning grid points into
     /// window coordinates.
     let anchor: ViewAnchor
+    let renameAt: (CGPoint) -> (() -> Void)?
     let onPointer: (GridPressNSView.Phase, CGPoint, TimeInterval) -> Bool
 
     func makeNSView(context: Context) -> GridPressNSView {
         let view = GridPressNSView()
-        view.onPointer = onPointer
         anchor.view = view
         return view
     }
 
     func updateNSView(_ nsView: GridPressNSView, context: Context) {
+        nsView.renameAt = renameAt
         nsView.onPointer = onPointer
     }
 }
@@ -346,7 +377,7 @@ struct AppGridCarousel: View {
                     }
                 }
                 .background {
-                    GridPressOverlay(anchor: anchor) { phase, point, time in
+                    GridPressOverlay(anchor: anchor, renameAt: { rename(at: $0, metrics: metrics) }) { phase, point, time in
                         pointer(phase, at: point, time: time, metrics: metrics)
                     }
                 }
@@ -380,10 +411,7 @@ struct AppGridCarousel: View {
                 // A label field open when arranging ends would otherwise stay
                 // rendered on the icon. Commit first, so pressing Done keeps what
                 // was typed.
-                if let id = editingAppId, let app = apps.first(where: { $0.id == id }) {
-                    commitLabel(for: app)
-                }
-                editingAppId = nil
+                endRename()
                 stopInteraction()
                 removeKeyMonitor()
             }
@@ -393,10 +421,7 @@ struct AppGridCarousel: View {
             removeKeyMonitor()
         }
         .onChange(of: isLabelFieldFocused) { _, focused in
-            if !focused, let appId = editingAppId {
-                if let app = apps.first(where: { $0.id == appId }) { commitLabel(for: app) }
-                editingAppId = nil
-            }
+            if !focused { endRename() }
         }
     }
 
@@ -414,6 +439,8 @@ struct AppGridCarousel: View {
             // Apple's drag from starting in it.
             .accessibilityAction(named: "Move Left") { move(app, by: -1) }
             .accessibilityAction(named: "Move Right") { move(app, by: 1) }
+            // A turn later: inside VoiceOver's own call the name field got no focus (macOS 27.3).
+            .accessibilityAction(named: "Rename") { Task { startRename(app) } }
             .transition(.scale(scale: 0.4).combined(with: .opacity))
     }
 
@@ -465,10 +492,7 @@ struct AppGridCarousel: View {
                         .lineLimit(2)
                         .multilineTextAlignment(.center)
                         .contentShape(Rectangle())
-                        .onTapGesture(count: 2) {
-                            editingText = displayName
-                            editingAppId = app.id
-                        }
+                        .onTapGesture(count: 2) { startRename(app) }
 
                     if customName != nil {
                         RevertLabelButton(name: app.name) { onSetLabel(app, nil) }
@@ -487,6 +511,17 @@ struct AppGridCarousel: View {
                     .foregroundStyle(AppColors.error)
             }
         }
+    }
+
+    private func startRename(_ app: AppEntry) {
+        editingText = customNames[app.id] ?? app.name
+        editingAppId = app.id
+    }
+
+    /// Saves the name being edited, if there is one, and closes its field.
+    private func endRename() {
+        if let app = apps.first(where: { $0.id == editingAppId }) { commitLabel(for: app) }
+        editingAppId = nil
     }
 
     private func commitLabel(for app: AppEntry) {
@@ -529,6 +564,22 @@ struct AppGridCarousel: View {
         }
     }
 
+    /// A point in the visible grid, in the strip of pages.
+    private func inStrip(_ point: CGPoint, metrics: GridMetrics) -> CGPoint {
+        CGPoint(x: point.x + CGFloat(currentPage) * metrics.size.width - pull.offset, y: point.y)
+    }
+
+    /// Rename for the app under a right-click, if there is one. The menu is the grid's own: from
+    /// SwiftUI's `.contextMenu` on the app, the grid's gestures took the first right-click (macOS 27.3).
+    private func rename(at point: CGPoint, metrics: GridMetrics) -> (() -> Void)? {
+        // The name being renamed keeps the menu of its text field.
+        guard let app = hitApp(at: inStrip(point, metrics: metrics)), app.id != editingAppId else { return nil }
+        cancelHold()
+        press = nil
+        endRename()
+        return { startRename(app) }
+    }
+
     // MARK: - Pointer, while not arranging
 
     /// A press on the grid, from `GridPressNSView`, in the visible grid's space. Returns
@@ -539,9 +590,8 @@ struct AppGridCarousel: View {
                          metrics: GridMetrics) -> Bool {
         switch phase {
         case .down:
-            let inGrid = CGPoint(x: point.x + CGFloat(currentPage) * metrics.size.width - pull.offset, y: point.y)
             // The name being renamed keeps its drags, so text can be selected in it.
-            guard !isArranging, let app = hitApp(at: inGrid), app.id != editingAppId else {
+            guard !isArranging, let app = hitApp(at: inStrip(point, metrics: metrics)), app.id != editingAppId else {
                 cancelHold()
                 press = nil
                 return false

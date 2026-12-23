@@ -18,6 +18,7 @@ struct FolderListView: View {
     private static let settle = Animation.spring(response: 0.32, dampingFraction: 0.8)
     /// Where each row sits, so a dropped row glides into its place (`DropLanding`).
     @State private var rowFrames = RowFrames<String>()
+    @State private var anchor = ViewAnchor()
 
     /// Whitespace around a row's fill: at the sidebar edges and between rows.
     private static let gap: CGFloat = 8
@@ -68,6 +69,7 @@ struct FolderListView: View {
             rowFrames.scrollOffset = y
         }
         .frame(minWidth: 200)
+        .background { WindowReader(anchor: anchor) }
         .onChange(of: isRenameFieldFocused) { _, focused in
             if !focused, let id = editingFolderID {
                 commitRename(id)
@@ -107,8 +109,10 @@ struct FolderListView: View {
             DragGrip()
                 .help("Drag to reorder")
                 .foregroundStyle(.secondary)
+                .accessibilityHidden(true)   // Move Up and Move Down are its VoiceOver path
 
             glyph("folder")
+                .accessibilityHidden(true)
 
             if editingFolderID == folder.id {
                 ZStack(alignment: .leading) {
@@ -129,10 +133,11 @@ struct FolderListView: View {
             } else {
                 nameAndCount(folder)
                     .contentShape(Rectangle())
-                    .simultaneousGesture(TapGesture(count: 2).onEnded {
-                        editedName = folder.name
-                        editingFolderID = folder.id
-                    })
+                    .simultaneousGesture(TapGesture(count: 2).onEnded { startRename(folder) })
+                    // The tap that selects the row is on all of it, which VoiceOver cannot press.
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+                    .accessibilityAction { selectedFolder = folder }
             }
 
             Spacer()
@@ -151,12 +156,13 @@ struct FolderListView: View {
                     }
                     .buttonStyle(PressedButtonStyle())
                     .help(folder.isInDock ? "Remove from Dock" : "Add to Dock")
-                    .accessibilityLabel(folder.isInDock ? "Remove from Dock" : "Add to Dock")
+                    .accessibilityLabel(folder.isInDock ? "Remove \(folder.name) from Dock" : "Add \(folder.name) to Dock")
                     Button(action: { folderToDelete = folder }) {
                         glyph("trash")
                     }
                     .buttonStyle(PressedButtonStyle())
                     .help("Delete")
+                    .accessibilityLabel("Delete \(folder.name)")
                 }
             }
         }
@@ -179,6 +185,10 @@ struct FolderListView: View {
         .contextMenu {
             Button(folder.isInDock ? "Remove from Dock" : "Add to Dock") {
                 store.toggleDock(for: folder)
+            }
+            Button("Rename") {
+                anchor.view?.window?.comeForwardForTyping()
+                startRename(folder)
             }
             Divider()
             Button("Delete DockFolder", role: .destructive) {
@@ -219,6 +229,11 @@ struct FolderListView: View {
     private func move(_ folder: DockFolder, by step: Int) {
         guard let next = store.folders.moving(folder.id, by: step) else { return }
         withAnimation(Self.settle) { store.reorderFolders(to: next) }
+    }
+
+    private func startRename(_ folder: DockFolder) {
+        editedName = folder.name
+        editingFolderID = folder.id
     }
 
     /// Commits through the folder as it is now, looked up by id.
@@ -279,4 +294,17 @@ enum DockGlyph {
         image.isTemplate = true   // takes the colour of the glyphs beside it
         return image
     }
+}
+
+/// Tells the sidebar, through the anchor, which window it is in.
+private struct WindowReader: NSViewRepresentable {
+    let anchor: ViewAnchor
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        anchor.view = view
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {}
 }

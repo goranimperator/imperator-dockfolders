@@ -153,7 +153,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         },
         pressed: { FolderPopupController.shared.handleMouseDown(screenPoint: $0, at: $1) },
         released: { FolderPopupController.shared.pressEnded() },
-        clicked: { [unowned self] tile in openFolderPopup(named: tile.name, knownIconCenter: tile.center) }
+        clicked: { [unowned self] tile in openFolderPopup(named: tile.name, tileFrame: tile.frame) }
     )
 
     /// Holds the wake observer for the app's lifetime: an observation ends
@@ -201,40 +201,34 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             .components(separatedBy: "\n")
         guard let folderName = parts.first, !folderName.isEmpty else { return }
 
-        var mousePos: NSPoint?
+        var pointer: NSPoint?
         if parts.count >= 3,
            let mx = Double(parts[1]),
            let my = Double(parts[2]) {
             // CGEvent coordinates flip against the primary screen, as in the
             // two paths above; NSScreen.main is the key window's screen.
             let screenH = NSScreen.screens.first?.frame.height ?? 0
-            mousePos = NSPoint(x: mx, y: screenH - my)
+            pointer = NSPoint(x: mx, y: screenH - my)
         }
 
-        openFolderPopup(named: folderName, mousePosition: mousePos)
+        openFolderPopup(named: folderName, pointer: pointer)
         // This click came the slow way. If Accessibility has been granted since, the next one will not.
         clicks.startIfAllowed()
     }
 
-    private func openFolderPopup(named folderName: String, mousePosition: NSPoint? = nil,
-                                 knownIconCenter: NSPoint? = nil) {
+    private func openFolderPopup(named folderName: String, pointer: NSPoint? = nil, tileFrame: NSRect? = nil) {
         // The launcher's notification after the event tap already opened this
         // popup, or after the click that closed it: nothing to look up.
         guard !FolderPopupController.shared.isEcho(folderName: folderName) else { return }
         guard let folder = store.folders.first(where: { $0.name == folderName })
                 ?? store.loadFolder(named: folderName) else { return }
 
-        // Exact dock icon position: already known from the click monitor's AX
-        // hit-test, otherwise one Accessibility lookup. Passed through to show()
-        // so it never repeats the AX round-trip.
-        let iconCenter = knownIconCenter
-            ?? DockIconLocator.shared.iconCenter(forLauncherNamed: folderName)
-        let position = iconCenter ?? mousePosition ?? NSEvent.mouseLocation
-
+        // The tile is already known from the click monitor's AX hit-test,
+        // otherwise this is one Accessibility lookup.
         FolderPopupController.shared.show(
             folder: folder,
-            mousePosition: position,
-            iconCenter: iconCenter
+            tileFrame: tileFrame ?? DockIconLocator.shared.frame(forFolderNamed: folderName),
+            pointer: pointer ?? NSEvent.mouseLocation
         )
     }
 }

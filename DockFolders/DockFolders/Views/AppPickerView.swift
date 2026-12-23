@@ -150,6 +150,7 @@ struct AppPickerView: View {
             Image(nsImage: app.icon)
                 .resizable()
                 .frame(width: 32, height: 32)
+                .accessibilityHidden(true)
             Text(app.name)
             Spacer()
             if alreadyAdded {
@@ -161,20 +162,24 @@ struct AppPickerView: View {
                 Image(systemName: "checkmark")
                     .font(.system(size: 13))
                     .foregroundStyle(.primary)
+                    .accessibilityHidden(true)   // the row says it is selected
             }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
         .contentShape(Rectangle())
-        .onTapGesture {
-            guard !alreadyAdded else { return }
-            if isSelected {
-                selected.remove(app.id)
-            } else {
-                selected.insert(app.id)
-            }
-        }
+        .onTapGesture { toggle(app) }
         .opacity(alreadyAdded ? 0.5 : 1.0)
+        // One element that says its name and whether it is picked. The tap is not something
+        // VoiceOver can press.
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { toggle(app) }
+        .disabled(alreadyAdded)
+    }
+
+    private func toggle(_ app: PickerApp) {
+        if selected.remove(app.id) == nil { selected.insert(app.id) }
     }
 
     private func chooseAppsFromDisk() {

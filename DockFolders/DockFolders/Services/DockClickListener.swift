@@ -1,9 +1,9 @@
 import AppKit
 
-/// A folder's tile in the Dock, by the folder's name, and its middle in AppKit's coordinates.
+/// A folder's tile in the Dock, by the folder's name, and its frame in AppKit's coordinates.
 struct FolderTile {
     let name: String
-    let center: NSPoint
+    let frame: NSRect
 }
 
 /// Hears the clicks on the folders in the Dock, so a popup opens at once and not first when macOS has

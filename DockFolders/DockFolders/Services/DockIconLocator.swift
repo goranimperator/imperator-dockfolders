@@ -53,21 +53,21 @@ final class DockIconLocator {
         }
     }
 
-    /// Returns the screen-space center point of the Dock tile for the folder
-    /// with this name. Nil if Accessibility is unavailable or the folder is not
-    /// in the Dock; callers then fall back to the mouse position.
+    /// Returns the frame of the Dock tile for the folder with this name, in
+    /// AppKit coordinates. Nil if Accessibility is unavailable or the folder is
+    /// not in the Dock; callers then fall back to the mouse position.
     ///
     /// Tiles are matched on the file they stand for (`AXURL`), never on their
     /// title. A folder named after an app in the same Dock, say "Safari", has
     /// the same title as that app's tile, and matching on the title anchored
     /// the folder's popup over Safari and let a click on Safari open the folder.
     /// See `LauncherGenerator.folderName(forDockURL:)`.
-    func iconCenter(forLauncherNamed name: String) -> NSPoint? {
-        tile(forFolderNamed: name).flatMap(center(of:))
+    func frame(forFolderNamed name: String) -> NSRect? {
+        tile(forFolderNamed: name).flatMap(frame(of:))
     }
 
     /// The Dock tile of the folder with this name, for a caller that follows
-    /// it: from then on it reads only the tile's frame (`center(of:)`). A name
+    /// it: from then on it reads only the tile's frame (`frame(of:)`). A name
     /// not among the kept tiles walks the Dock again, unless the last walk is
     /// under a second old, so a folder that is not in the Dock costs one walk
     /// at most.
@@ -81,12 +81,6 @@ final class DockIconLocator {
         return tiles.first { $0.name == name }?.element
     }
 
-    /// The center of a tile, in AppKit coordinates. One question to the Dock.
-    func center(of tile: AXUIElement) -> NSPoint? {
-        guard let frame = frame(of: tile) else { return nil }
-        return NSPoint(x: frame.midX, y: frame.midY)
-    }
-
     /// Request Accessibility permission if not yet granted.
     func requestAccessIfNeeded() {
         // The value of kAXTrustedCheckOptionPrompt. Swift 6 rejects reading that
@@ -96,10 +90,10 @@ final class DockIconLocator {
     }
 
     /// If `point` (AppKit bottom-left coordinates) is on the Dock tile of one of
-    /// the folders in `names`, return that folder's name and the tile's center.
+    /// the folders in `names`, return that folder's name and the tile's frame.
     /// Pure math when the point is outside the Dock; inside it, one frame
     /// question per folder tile. Tiles are matched on the file they stand for,
-    /// never their title (see `iconCenter(forLauncherNamed:)`).
+    /// never their title (see `frame(forFolderNamed:)`).
     func folderTile(at point: NSPoint, matching names: Set<String>) -> FolderTile? {
         guard AXIsProcessTrusted(), !names.isEmpty, isOverDock(point) else { return nil }
 
@@ -117,7 +111,7 @@ final class DockIconLocator {
                 return nil
             }
             if itemFrame.insetBy(dx: -2, dy: -2).contains(point) {
-                return FolderTile(name: tile.name, center: NSPoint(x: itemFrame.midX, y: itemFrame.midY))
+                return FolderTile(name: tile.name, frame: itemFrame)
             }
         }
         return nil
@@ -221,7 +215,7 @@ final class DockIconLocator {
     /// asked in one question. Nil when the Dock does not answer in time or the
     /// element has gone; one of the kept Dock's that has gone drops everything
     /// kept, so the next lookup finds the Dock and its tiles again.
-    private func frame(of element: AXUIElement) -> NSRect? {
+    func frame(of element: AXUIElement) -> NSRect? {
         var values: CFArray?
         let error = AXUIElementCopyMultipleAttributeValues(
             element, [kAXPositionAttribute, kAXSizeAttribute] as CFArray, .stopOnError, &values

@@ -88,7 +88,8 @@ The app never sees what you type in other apps. It does not read other apps' win
 not click, type or change anything in them.
 
 While a popup is open, the app also follows the pointer. The popup closes when you move away from it
-and the Dock. That needs no permission.
+and the Dock. A popup you open with VoiceOver or the keyboard stays until the pointer has been in it.
+That needs no permission.
 
 **If you deny it:** your DockFolders still open. The launcher serves the click (~100ms), and the
 popup opens at the pointer, which for a Dock click is within a few pixels of the icon anyway. The
@@ -183,9 +184,10 @@ default.
   place in the DockFolder and keeps the name you typed. A DockFolder holds one app per file name.
   While that app is on disk, the picker leaves out another one with the same file name and tells
   you which. An app on a drive that is not connected counts as Missing.
-- **Double-click** a folder name or an app label to rename it. Return or a click elsewhere saves
-  the new name, and Escape keeps the old one. A DockFolder name cannot start with a dot or hold a
-  slash. Custom labels are yours and stay put; the underlying app is untouched.
+- **Double-click** a folder name or an app label to rename it. You can also right-click an app in the
+  grid, or a folder in the sidebar, and choose **Rename**. Return or a click elsewhere saves the new
+  name, and Escape keeps the old one. A DockFolder name cannot start with a dot or hold a slash.
+  Custom labels are yours and stay put; the underlying app is untouched.
 - **Arrange** apps the way you would on an iPhone: hold an app (or click **Arrange**) and the
   icons start to wiggle. Drag one and the others move out of its way; hold it at a side edge to
   turn the page. The minus badge at an icon's top left removes it. **Done**, Escape or a click on empty space stops
@@ -295,7 +297,8 @@ DockFolders/DockFolders/
     Array+Merging.swift     adds chosen apps to the picker's list (shared)
     UpdateChecker.swift     daily check for a newer release on GitHub (shared)
     LaunchAtLogin.swift     the login item behind Open at Login (shared)
-    DockIconLocator.swift   Accessibility lookup of the Dock tile position
+    DockIconLocator.swift   Accessibility lookup of the Dock tiles
+    PopupPlacement.swift    where the popup opens, and when it closes by itself
     SystemAccess.swift      the Dock's list, the tools that change it, and where the folders live
     AppColors.swift         brand tokens
   Views/
@@ -324,6 +327,7 @@ DockFolders/DockFolders/
 DockFolders/DockFoldersTests/
   DockTests.swift           tests of the Dock work, the launchers and what a folder holds
   DockClickTests.swift      tests of what counts as a click on a folder in the Dock
+  PopupPlacementTests.swift tests of where the popup opens and when it closes by itself
   Support.swift             the Dock and folder directory the tests use
   *Tests.swift              tests of the shared files (shared)
   MemoryDefaults.swift      settings kept in memory for those tests (shared)
@@ -379,6 +383,8 @@ zip. `verify` unpacks the zip and checks the app inside it, which is the one peo
 - The drive scan reaches three folders below a drive's root. Anything deeper is added with
   **Choose Apps** in the picker.
 - Dragging a folder past the rows you can see does not scroll the sidebar.
+- With the Dock on the left or right side of the screen, a popup opens above the folder's icon and
+  not beside it.
 - Popup placement with more than one display is fixed in code but has only been tested with a
   single display.
 

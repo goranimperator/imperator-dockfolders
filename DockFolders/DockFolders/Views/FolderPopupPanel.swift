@@ -200,15 +200,11 @@ class FolderPopupController {
     private var lastShowTime: ContinuousClock.Instant?
     /// The same moment on the clock of `CGEvent.timestamp`.
     private var shownAt: UInt64 = 0
-    private var currentPanelWidth: CGFloat = 0
     /// The screen the popup opened on: the one holding the Dock icon that was
     /// clicked. Never `NSScreen.main`, which is the screen with the key window
     /// and has nothing to do with where the Dock is.
     private var currentScreen: NSScreen?
-    /// Set when a click-and-drag swipe starts in the popup. A swipe can end with
-    /// the pointer past the panel's side; the popup then stays open until the
-    /// pointer has been back inside, instead of closing mid page turn.
-    private var swipeKeepsOpen = false
+    private var pointerLeaving: PointerLeaving?
     /// The clicked folder's Dock tile, found once in show(). While the popup is
     /// open only its frame is read, to follow it as the Dock magnifies.
     private var trackedTile: AXUIElement?
@@ -217,9 +213,13 @@ class FolderPopupController {
     private var lastTileLookup: ContinuousClock.Instant?
     private var trailingTileRead: Task<Void, Never>?
 
-    private static func screen(containing point: NSPoint?) -> NSScreen? {
-        guard let point else { return nil }
-        return NSScreen.screens.first { $0.frame.contains(point) }
+    private static func screen(containing point: NSPoint) -> NSScreen? {
+        NSScreen.screens.first { $0.frame.contains(point) }
+    }
+
+    /// Nil also for a tile in a hidden Dock, which lies outside every screen.
+    private static func screen(ofTile frame: NSRect?) -> NSScreen? {
+        frame.flatMap { screen(containing: NSPoint(x: $0.midX, y: $0.midY)) }
     }
 
     /// Dismissal for clicks outside the popup. Fed mouse-downs by
@@ -293,11 +293,9 @@ class FolderPopupController {
         return false
     }
 
-    /// `iconCenter` is the AX dock-icon position the caller already looked up;
-    /// passing it avoids a second Accessibility round-trip here. `.some(nil)`
-    /// means "caller checked, AX unavailable"; omitting it falls back to a
-    /// local lookup for any future call sites that have not done one.
-    func show(folder: DockFolder, mousePosition: NSPoint, iconCenter: NSPoint?? = nil) {
+    /// `tileFrame` is the folder's tile in the Dock, nil without Accessibility.
+    /// `pointer` is where the pointer was at the click.
+    func show(folder: DockFolder, tileFrame: NSRect?, pointer: NSPoint) {
         guard !isEcho(folderName: folder.name) else { return }
 
         closePanel()
@@ -305,30 +303,16 @@ class FolderPopupController {
         let panel = cachedPanel ?? PopupPanel.make()
         cachedPanel = nil
 
-        // Use AX icon position for initial placement (same as tracking)
-        let resolvedIconCenter = iconCenter ?? DockIconLocator.shared.iconCenter(forLauncherNamed: folder.name)
-        let initialX: CGFloat
-        let iconCenterY: CGFloat?
-        if let iconCenter = resolvedIconCenter {
-            initialX = iconCenter.x
-            iconCenterY = iconCenter.y
-        } else {
-            initialX = mousePosition.x
-            iconCenterY = nil
-        }
-
-        // The icon says which screen the Dock is on; the click position is the
+        // The tile says which screen the Dock is on; the pointer is the
         // fallback when Accessibility is not granted.
-        let screen = Self.screen(containing: resolvedIconCenter)
-            ?? Self.screen(containing: mousePosition)
-            ?? NSScreen.screens[0]
+        let screen = Self.screen(ofTile: tileFrame) ?? Self.screen(containing: pointer) ?? NSScreen.screens[0]
         currentScreen = screen
 
         // One view per show, measured once. The arrow is drawn at the centre
         // by PopupShape, so nothing in the view waits for the measured width.
         let pages = FolderPopupView.pages(of: folder)
         let pager = PopupPager(pageCount: pages.count)
-        pager.onSwipeStart = { [weak self] in self?.swipeKeepsOpen = true }
+        pager.onSwipeStart = { [weak self] in self?.pointerLeaving?.waitsForPointer = true }
         pager.onOpen = { [weak self] app in
             NSWorkspace.shared.open(app.url)
             self?.dismiss()
@@ -342,38 +326,22 @@ class FolderPopupController {
             pager: pager
         ))
         let fittingSize = hostingView.fittingSize
-        let panelWidth = ceil(fittingSize.width)
-        let panelHeight = ceil(fittingSize.height)
+        let size = NSSize(width: ceil(fittingSize.width), height: ceil(fittingSize.height))
         panel.contentView = hostingView
 
         // Liquid Glass draws a faint shadow of its own that fills the whole
         // window rectangle, square corners and all. A layer mask cuts everything,
         // glass included, to the popup's own outline.
         let outline = PopupShape(cornerRadius: PopupShape.brandCornerRadius)
-            .path(in: CGRect(x: 0, y: 0, width: panelWidth, height: panelHeight))
+            .path(in: CGRect(origin: .zero, size: size))
         let mask = CAShapeLayer()
         mask.path = outline.cgPath
         hostingView.wantsLayer = true
         hostingView.layer?.mask = mask
 
-        // Position: arrow tip just above the dock icon top edge.
-        // AX iconCenter.y is the icon's vertical center. Icons are ~48px tall.
-        // Arrow tip = iconCenter.y + 26 (half icon + 2px gap)
-        let arrowTipY: CGFloat
-        if let iconY = iconCenterY {
-            arrowTipY = iconY + 25
-        } else {
-            arrowTipY = screen.frame.origin.y + 60
-        }
-        var origin = NSPoint(
-            x: initialX - panelWidth / 2 + 1,
-            y: arrowTipY
-        )
-
-        origin.x = max(screen.frame.origin.x + 4, min(origin.x, screen.frame.maxX - panelWidth - 4))
-        origin.y = max(screen.frame.origin.y + 4, min(origin.y, screen.frame.maxY - panelHeight - 4))
-
-        panel.setFrame(NSRect(origin: origin, size: NSSize(width: panelWidth, height: panelHeight)), display: true)
+        let origin = PopupPlacement.origin(of: size, over: tileFrame, pointer: pointer, on: screen.frame)
+        panel.setFrame(NSRect(origin: origin, size: size), display: true)
+        pointerLeaving = PointerLeaving(popup: panel.frame, pointer: pointer, screen: screen.frame)
         panel.alphaValue = 1
         panel.orderFrontRegardless()
         panel.makeKey()
@@ -389,7 +357,6 @@ class FolderPopupController {
         }
 
         currentFolderName = folder.name
-        currentPanelWidth = panelWidth
         lastShowTime = .now
         shownAt = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
         self.panel = panel
@@ -400,7 +367,7 @@ class FolderPopupController {
 
         // Track mouse movement to follow dock icon position. Only a tile that
         // was found can be followed.
-        if resolvedIconCenter != nil {
+        if tileFrame != nil {
             trackedTile = DockIconLocator.shared.tile(forFolderNamed: folder.name)
         }
         if trackedTile != nil {
@@ -447,56 +414,38 @@ class FolderPopupController {
         lastTileRead = .now
         guard let panel = panel,
               let tile = trackedTile,
-              let iconCenter = DockIconLocator.shared.center(of: tile) ?? findTileAgain()
+              let tileFrame = DockIconLocator.shared.frame(of: tile) ?? findTileAgain()
         else { return }
 
         // Looked up per move, not cached: the Dock moves to whichever display
         // it is summoned on.
-        let screen = Self.screen(containing: iconCenter) ?? currentScreen ?? NSScreen.screens[0]
-        var newX = iconCenter.x - currentPanelWidth / 2
-        newX = max(screen.frame.origin.x + 4, min(newX, screen.frame.maxX - currentPanelWidth - 4))
-
+        let screen = Self.screen(ofTile: tileFrame) ?? currentScreen ?? NSScreen.screens[0]
+        // Sideways only: the tile shrinks when the pointer leaves it for the popup.
         var frame = panel.frame
-        frame.origin.x = newX
+        frame.origin.x = PopupPlacement.origin(
+            of: frame.size, over: tileFrame, pointer: NSEvent.mouseLocation, on: screen.frame
+        ).x
         panel.setFrame(frame, display: false)
     }
 
     /// The tracked tile stopped answering: the Dock restarted while the popup
     /// was open. Looks the folder's tile up again, at most once a second, since
     /// a lookup can walk the whole Dock.
-    private func findTileAgain() -> NSPoint? {
+    private func findTileAgain() -> NSRect? {
         guard let name = currentFolderName else { return nil }
         if let last = lastTileLookup, ContinuousClock.now - last < .seconds(1) { return nil }
         lastTileLookup = .now
         guard let tile = DockIconLocator.shared.tile(forFolderNamed: name) else { return nil }
         trackedTile = tile
-        return DockIconLocator.shared.center(of: tile)
+        return DockIconLocator.shared.frame(of: tile)
     }
 
     private func checkMouseDismiss() {
-        guard let panel = panel else { return }
+        guard let panel, let screen = currentScreen else { return }
         // A click-and-drag page swipe can carry the pointer past the panel's
         // side. Wait for the button to come up before deciding.
         if NSEvent.pressedMouseButtons & 1 != 0 { return }
-        let mouse = NSEvent.mouseLocation
-        let panelFrame = panel.frame
-
-        // Keep open if mouse is inside the popup panel (with small margin)
-        let expandedPanel = panelFrame.insetBy(dx: -8, dy: -8)
-        if expandedPanel.contains(mouse) {
-            swipeKeepsOpen = false
-            return
-        }
-        if swipeKeepsOpen { return }
-
-        // Keep open if mouse is in the dock area (below the panel)
-        if mouse.y < panelFrame.minY {
-            let screen = currentScreen ?? panel.screen ?? NSScreen.screens[0]
-            if mouse.y >= screen.frame.origin.y { return }
-        }
-
-        // Mouse is above the panel or far to the sides: dismiss
-        dismiss()
+        if pointerLeaving?.closes(panel.frame, pointer: NSEvent.mouseLocation, screen: screen.frame) == true { dismiss() }
     }
 
     func dismiss() {
@@ -513,7 +462,6 @@ class FolderPopupController {
         cachedPanel = p
         panel = nil
         currentFolderName = nil
-        swipeKeepsOpen = false
         removeMonitors()
     }
 
@@ -524,8 +472,6 @@ class FolderPopupController {
         }
         panel = nil
         currentFolderName = nil
-        // Or the next popup would ignore the pointer leaving it, as after a swipe.
-        swipeKeepsOpen = false
         removeMonitors()
     }
 
@@ -724,6 +670,7 @@ struct FolderPopupView: View {
                 .font(.system(size: size.headerFont, weight: .regular))
                 .foregroundStyle(.white.opacity(0.85))
                 .padding(.bottom, size.headerGap)
+                .accessibilityAddTraits(.isHeader)
 
             if cells.isEmpty {
                 VStack(spacing: 8) {
@@ -889,6 +836,18 @@ private struct PopupPage: View {
         }
         .opacity(isDrawn ? 1 : 0)
         .allowsHitTesting(isDrawn)
+        .modifier(HiddenOffPage(pageIndex: pageIndex, pager: pager))
+    }
+}
+
+/// Keeps the pages beside the current one from VoiceOver. A modifier of its own, so a page turn
+/// runs this and not the page.
+private struct HiddenOffPage: ViewModifier {
+    let pageIndex: Int
+    let pager: PopupPager
+
+    func body(content: Content) -> some View {
+        content.accessibilityHidden(pager.currentPage != pageIndex)
     }
 }
 
@@ -955,6 +914,11 @@ private struct PopupAppCell: View {
                     }
                 }
         )
+        // The gesture is not something VoiceOver can press.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(cell.name)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { pager.onOpen(cell.app) }
     }
 }
 

@@ -133,9 +133,8 @@ struct ContentView: View {
     /// on the folders themselves. Button-based disclosure per BrandBook 7.4, not
     /// DisclosureGroup, with its header an action row like Add DockFolder, as
     /// MenuBarFolders' sidebar Settings (6.4): the chevron at the trailing edge,
-    /// no hover, no animation. Remembers whether it was open. The title sits a
-    /// little closer to its rows than to the divider above, so it reads as their
-    /// heading (Goran's call).
+    /// no hover, no animation. The title sits a little closer to its rows than to
+    /// the divider above, so it reads as their heading (Goran's call).
     private var optionsSection: some View {
         VStack(spacing: 0) {
             Button(action: toggleOptions) {
@@ -148,7 +147,7 @@ struct ContentView: View {
                         .foregroundStyle(Color.secondary)
                         .rotationEffect(.degrees(optionsExpanded ? 90 : 0))
                 }
-                .contentShape(Rectangle())
+                .expandTapTarget()
             }
             .buttonStyle(PressedButtonStyle())
             .accessibilityValue(optionsExpanded ? "Expanded" : "Collapsed")
@@ -224,7 +223,6 @@ struct ContentView: View {
     /// sidebar background.
     private func optionRow<Control: View>(
         _ title: String,
-        titleStyle: AnyShapeStyle = AnyShapeStyle(.secondary),
         detail: String,
         @ViewBuilder control: () -> Control
     ) -> some View {
@@ -232,7 +230,7 @@ struct ContentView: View {
             HStack {
                 Text(title)
                     .font(.system(size: 12))
-                    .foregroundStyle(titleStyle)
+                    .foregroundStyle(.secondary)
                 Spacer()
                 control()
                     .frame(width: Self.trailingControlWidth, alignment: .trailing)

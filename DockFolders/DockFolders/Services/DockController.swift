@@ -190,11 +190,6 @@ class DockController {
         }
     }
 
-    /// Restarts the Dock, after any work already queued and once for all of it.
-    func refreshDock() async {
-        await enqueue { true }.value
-    }
-
     /// Adds the folder's launcher to the Dock: draws the folder's icon once,
     /// builds the launcher with it, writes the Dock entry and restarts the
     /// Dock. Returns the job, for a caller that waits until the Dock's own list

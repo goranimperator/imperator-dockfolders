@@ -54,11 +54,13 @@ dist: check-version build
 # Bump version, commit, tag, push, publish the GitHub release with the zip attached.
 release: check-version
 	@git diff --quiet && git diff --cached --quiet || { echo "Working tree dirty -- commit first."; exit 1; }
-	sed -i '' 's/MARKETING_VERSION = .*/MARKETING_VERSION = $(VERSION);/g' $(PBXPROJ)
-	sed -i '' 's/CURRENT_PROJECT_VERSION = .*/CURRENT_PROJECT_VERSION = $(RELEASE_BUILD_NUMBER);/g' $(PBXPROJ)
 	# Handed down explicitly, so the zip and the project file agree. `dist` on its
 	# own is a test build that makes no commit, and there its plain count is right.
 	$(MAKE) dist VERSION=$(VERSION) BUILD_NUMBER=$(RELEASE_BUILD_NUMBER)
+	# After the build, which stamps the numbers itself: a build that fails must
+	# leave the tree clean, or the next try stops at the check above.
+	sed -i '' 's/MARKETING_VERSION = .*/MARKETING_VERSION = $(VERSION);/g' $(PBXPROJ)
+	sed -i '' 's/CURRENT_PROJECT_VERSION = .*/CURRENT_PROJECT_VERSION = $(RELEASE_BUILD_NUMBER);/g' $(PBXPROJ)
 	git add $(PBXPROJ)
 	git commit -m "Release v$(VERSION)"
 	git tag -a v$(VERSION) -m "$(APP_NAME) $(VERSION)"

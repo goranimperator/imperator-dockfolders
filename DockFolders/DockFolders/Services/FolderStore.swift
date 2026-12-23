@@ -57,7 +57,7 @@ nonisolated enum DockFoldersPath {
     /// the Dock icon show: as arranged and then as the disk lists them, or by name if never arranged.
     /// Without aliases that lead nowhere and links to an app already listed; a symlink to an app that
     /// is gone stays. Nil for an unreadable folder.
-    static func apps(in folderURL: URL) -> [(link: URL, app: URL)]? {
+    static func apps(in folderURL: URL, nameOf name: (URL) -> String = AppScan.appName) -> [(link: URL, app: URL)]? {
         guard let contents = try? FileManager.default.contentsOfDirectory(
             at: folderURL,
             includingPropertiesForKeys: [.isAliasFileKey, .isSymbolicLinkKey],
@@ -69,7 +69,7 @@ nonisolated enum DockFoldersPath {
         }
         let order = loadOrder(in: folderURL)
         if order.isEmpty {
-            apps = apps.map { (name: $0.app.deletingPathExtension().lastPathComponent, app: $0) }
+            apps = apps.map { (name: name($0.app), app: $0) }
                 .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
                 .map(\.app)
         } else {
@@ -138,7 +138,6 @@ final class FolderStore {
 
     init() {
         ensureBaseDirectory()
-        migrateAliasesToSymlinks()
         reload()
     }
 
@@ -148,33 +147,10 @@ final class FolderStore {
         }
     }
 
-    private func migrateAliasesToSymlinks() {
-        guard let folders = try? fm.contentsOfDirectory(
-            at: Self.baseURL,
-            includingPropertiesForKeys: [.isDirectoryKey],
-            options: [.skipsHiddenFiles]
-        ) else { return }
-
-        for folderURL in folders {
-            guard (try? folderURL.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else { continue }
-            guard let items = try? fm.contentsOfDirectory(
-                at: folderURL,
-                includingPropertiesForKeys: [.isAliasFileKey, .isSymbolicLinkKey],
-                options: [.skipsHiddenFiles]
-            ) else { continue }
-
-            for item in items where item.pathExtension == "app" {
-                let vals = try? item.resourceValues(forKeys: [.isAliasFileKey, .isSymbolicLinkKey])
-                let isAlias = vals?.isAliasFile == true
-                let isSymlink = vals?.isSymbolicLink == true
-
-                if isAlias && !isSymlink {
-                    guard let resolved = try? URL(resolvingAliasFileAt: item, options: [.withoutUI, .withoutMounting]) else { continue }
-                    try? fm.removeItem(at: item)
-                    try? fm.createSymbolicLink(at: item, withDestinationURL: resolved)
-                }
-            }
-        }
+    /// A folder's number on disk, or its path where the disk gives none.
+    private static func diskID(of folderURL: URL) -> String {
+        let number = try? folderURL.resourceValues(forKeys: [.fileIdentifierKey]).fileIdentifier
+        return number.map(String.init) ?? folderURL.fileSystemPath
     }
 
     /// The folder with this name on disk, for a popup whose folder is not in the list. The name comes
@@ -186,7 +162,7 @@ final class FolderStore {
         let apps = loadApps(in: folderURL)
         let isInDock = DockController.shared.isFolderInDock(folderURL)
         let gridConfig = DockFoldersPath.loadGridConfig(in: folderURL)
-        return DockFolder(id: folderURL.fileSystemPath, name: name, apps: apps, isInDock: isInDock, gridConfig: gridConfig)
+        return DockFolder(id: folderURL.fileSystemPath, diskID: Self.diskID(of: folderURL), name: name, apps: apps, isInDock: isInDock, gridConfig: gridConfig)
     }
 
     func refreshAll() {
@@ -222,7 +198,7 @@ final class FolderStore {
                 let apps = loadApps(in: folderURL)
                 let isInDock = DockController.shared.isFolderInDock(folderURL)
                 let gridConfig = DockFoldersPath.loadGridConfig(in: folderURL)
-                return DockFolder(id: folderURL.fileSystemPath, name: name, apps: apps, isInDock: isInDock, gridConfig: gridConfig)
+                return DockFolder(id: folderURL.fileSystemPath, diskID: Self.diskID(of: folderURL), name: name, apps: apps, isInDock: isInDock, gridConfig: gridConfig)
             }
 
         let savedOrder = DockFoldersPath.loadFolderOrder()
@@ -242,7 +218,9 @@ final class FolderStore {
     }
 
     private func loadApps(in folderURL: URL) -> [AppEntry] {
-        (DockFoldersPath.apps(in: folderURL) ?? []).map { AppEntry(localURL: $0.link, resolvedURL: $0.app) }
+        // `AppEntry` keeps the names: asking the Finder for each one again made a reload twice as slow.
+        (DockFoldersPath.apps(in: folderURL, nameOf: { AppEntry(localURL: $0, resolvedURL: $0).name }) ?? [])
+            .map { AppEntry(localURL: $0.link, resolvedURL: $0.app) }
     }
 
     @discardableResult
@@ -444,10 +422,12 @@ final class FolderStore {
 
     /// `refreshDock: false` as for `reorderApps(in:to:refreshDock:)`.
     func removeApp(from folder: DockFolder, app: AppEntry, refreshDock: Bool = true) {
-        if attempt("Could not remove \(app.name)", { try DockFoldersPath.remove(app.localURL) }) {
+        // In the folder as it is called now: a link that is not there counts as removed.
+        let file = app.localURL.lastPathComponent, link = folder.url.appending(path: file, directoryHint: .notDirectory)
+        if attempt("Could not remove \(app.name)", { try DockFoldersPath.remove(link) }) {
             // Its typed name goes with it, or the app added back later would get it again.
-            if DockFoldersPath.loadLabels(in: folder.url)[app.localURL.lastPathComponent] != nil {
-                try? writeLabel(in: folder.url, appFilename: app.localURL.lastPathComponent, label: nil)
+            if DockFoldersPath.loadLabels(in: folder.url)[file] != nil {
+                try? writeLabel(in: folder.url, appFilename: file, label: nil)
             }
             appsChanged(in: folder, refreshDock: refreshDock)
         }
@@ -499,7 +479,7 @@ struct AppNotAdded {
     let url: URL
     let error: any Error
 
-    var name: String { url.deletingPathExtension().lastPathComponent }
+    var name: String { AppScan.appName(at: url.resolvingSymlinksInPath()) }
 }
 
 /// Another app in the folder has the file name, which is what a folder keeps its apps by.

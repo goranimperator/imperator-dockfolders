@@ -151,10 +151,6 @@ nonisolated class LauncherGenerator {
         return true
     }
 
-    static func removeLauncher(for folderURL: URL) {
-        try? FileManager.default.removeItem(at: launcherURL(for: folderURL))
-    }
-
     /// The upkeep at app launch, off the main actor. `folders` names the folders
     /// in the Dock, and each of them has a launcher: one that is gone, or whose
     /// helper's code differs from the running app's, is built. Compared by CDHash;

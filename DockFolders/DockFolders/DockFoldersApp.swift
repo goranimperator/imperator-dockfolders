@@ -205,8 +205,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if parts.count >= 3,
            let mx = Double(parts[1]),
            let my = Double(parts[2]) {
-            // CGEvent coordinates flip against the primary screen, as in the
-            // two paths above; NSScreen.main is the key window's screen.
+            // CGEvent coordinates flip against the primary screen; NSScreen.main
+            // is the key window's screen.
             let screenH = NSScreen.screens.first?.frame.height ?? 0
             pointer = NSPoint(x: mx, y: screenH - my)
         }
@@ -220,6 +220,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // The launcher's notification after the event tap already opened this
         // popup, or after the click that closed it: nothing to look up.
         guard !FolderPopupController.shared.isEcho(folderName: folderName) else { return }
+        // An alert or a file dialog takes every click, so a popup behind it could not be used.
+        guard NSApp.modalWindow == nil else { return NSApp.activate() }
         guard let folder = store.folders.first(where: { $0.name == folderName })
                 ?? store.loadFolder(named: folderName) else { return }
 

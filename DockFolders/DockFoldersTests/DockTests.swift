@@ -558,9 +558,11 @@ final class DockTests {
         "Alpha": [255, 0, 0], "Beta": [0, 255, 0], "Delta": [0, 0, 255], "Gamma": [255, 255, 0], "Zulu": [0, 255, 255],
     ]
 
-    /// An app with a flat colour for an icon, set as the Finder sets one.
-    private func makePaintedApp(_ name: String) throws -> URL {
-        let app = try makeApp("\(name).app")
+    /// An app with a flat colour for an icon, set as the Finder sets one. Its name in the Finder comes
+    /// first: macOS reads the app when it gets the icon, and keeps the name it found.
+    private func makePaintedApp(_ name: String, shownAs shown: String? = nil) throws -> URL {
+        let app = try makeApp(shown.map { "\($0)/\(name).app" } ?? "\(name).app")
+        if let shown { try show(app, inFinderAs: shown) }
         let paint = try #require(Self.paints[name]).map { CGFloat($0) / 255 }
         let sRGB = try #require(CGColorSpace(name: CGColorSpace.sRGB))
         let canvas = try #require(CGContext(data: nil, width: 32, height: 32, bitsPerComponent: 8, bytesPerRow: 0,
@@ -589,7 +591,7 @@ final class DockTests {
     @Test func theDockIconShowsTheFirstPage() async throws {
         let dev = try await addFolder("Dev", inDock: false)
         store.saveGridConfig(for: dev, config: GridConfig(columns: 2, itemsPerPage: 4))
-        #expect(store.addApps(to: dev, appURLs: try Self.paints.keys.map(makePaintedApp)).isEmpty)
+        #expect(store.addApps(to: dev, appURLs: try Self.paints.keys.map { try makePaintedApp($0) }).isEmpty)
         try #require(try namesOnDisk(in: "Dev") != Self.paints.keys.sorted())
         #expect(try names(in: "Dev") == ["Alpha", "Beta", "Delta", "Gamma", "Zulu"])
         #expect(try namesOnIcon(of: "Dev") == ["Alpha", "Beta", "Delta", "Gamma"])
@@ -603,7 +605,7 @@ final class DockTests {
     @Test func linksMadeInTheFinderShowTheSameEverywhere() async throws {
         let dev = try await addFolder("Dev", inDock: false)
         store.saveGridConfig(for: dev, config: GridConfig(columns: 2, itemsPerPage: 4))
-        let apps = try ["Alpha", "Beta", "Gamma"].map(makePaintedApp)
+        let apps = try ["Alpha", "Beta", "Gamma"].map { try makePaintedApp($0) }
         #expect(store.addApps(to: dev, appURLs: apps).isEmpty)
         try FileManager.default.createSymbolicLink(at: dev.url.appending(path: "Alpha 2.app"), withDestinationURL: apps[0])
         let gone = try makeApp("Gone.app")
@@ -641,6 +643,98 @@ final class DockTests {
         store.refreshAll()
         #expect(changes == 2)
         try await settle()
+    }
+
+    // MARK: - Names as in the Finder
+
+    /// Gives an app a name in the Finder that is not its file's, as Find My has in FindMy.app.
+    private func show(_ app: URL, inFinderAs name: String) throws {
+        let contents = app.appending(path: "Contents"), file = app.deletingPathExtension().lastPathComponent
+        let strings = contents.appending(path: "Resources/en.lproj")
+        try FileManager.default.createDirectory(at: strings, withIntermediateDirectories: true)
+        try "\"CFBundleDisplayName\" = \"\(name)\";".write(to: strings.appending(path: "InfoPlist.strings"), atomically: true, encoding: .utf8)
+        let info: [String: Any] = ["CFBundlePackageType": "APPL", "CFBundleDisplayName": file, "LSHasLocalizedDisplayName": true,
+                                   "CFBundleDevelopmentRegion": "en"]
+        try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+            .write(to: contents.appending(path: "Info.plist"))
+    }
+
+    /// Every list showed the name of the file. A name typed in the app is still kept by that one.
+    @Test func anAppHasTheNameTheFinderShows() async throws {
+        let app = try makeApp("One/FindIt.app"), other = try makeApp("Two/FindIt.app")
+        for copy in [app, other] { try show(copy, inFinderAs: "Find It") }
+        let dev = try await addFolder("Dev", inDock: false)
+        #expect(store.addApps(to: dev, appURLs: [app]).isEmpty)
+        #expect(try names(in: "Dev") == ["Find It"])
+        #expect(try folder("Dev").apps[0].localURL.lastPathComponent == "FindIt.app")
+        #expect(store.addApps(to: try folder("Dev"), appURLs: [other]).alertTitle == "Could not add Find It")
+
+        try FileManager.default.removeItem(at: app)
+        store.reload()
+        #expect(try names(in: "Dev") == ["FindIt"], "an app that is gone has only its file's name")
+    }
+
+    /// The list, the popup and the Dock icon go by the name that is shown.
+    @Test func aFolderNeverArrangedIsInTheOrderOfThoseNames() async throws {
+        let dev = try await addFolder("Dev", inDock: false)
+        store.saveGridConfig(for: dev, config: GridConfig(columns: 2, itemsPerPage: 4))
+        let apps = [try makePaintedApp("Alpha", shownAs: "Zebra"), try makePaintedApp("Beta"), try makePaintedApp("Gamma")]
+        #expect(store.addApps(to: dev, appURLs: apps).isEmpty)
+        #expect(try names(in: "Dev") == ["Beta", "Gamma", "Zebra"])
+        #expect(try namesOnIcon(of: "Dev") == ["Beta", "Gamma", "Alpha"], "told apart by the colours of the files")
+    }
+
+    /// Safari and its like are symlinks in /Applications, and a symlink has a name of its own.
+    @Test func thePickerNamesAnAppReachedByASymlink() throws {
+        let app = try makeApp("FindIt.app"), link = Self.disk.appending(path: "Link.app")
+        try show(app, inFinderAs: "Find It")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: app)
+        let found = [app, link].map(FoundApp.init)
+        #expect(found.map(\.name) == ["Find It", "Find It"])
+        #expect(found[0].id == found[1].id)
+    }
+
+    @Test(arguments: [(0, "0 apps"), (1, "1 app"), (2, "2 apps")])
+    func aFolderSaysHowManyAppsItHas(count: Int, text: String) async throws {
+        let dev = try await addFolder("Dev", inDock: false)
+        #expect(store.addApps(to: dev, appURLs: try (0..<count).map { try makeApp("App \($0).app") }).isEmpty)
+        #expect(try folder("Dev").appCountText == text)
+    }
+
+    /// A click in the popup on an app that is gone closed the popup without a word.
+    @Test func anAppThatDoesNotOpenSaysWhere() async throws {
+        let app = try makeApp("Foo.app")
+        #expect(store.addApps(to: try await addFolder("Dev", inDock: false), appURLs: [app]).isEmpty)
+        let entry = try folder("Dev").apps[0]
+        #expect(entry.notOpenedMessage == "macOS could not open the app at \(entry.path).")
+        try FileManager.default.removeItem(at: app)
+        #expect(entry.notOpenedMessage.hasPrefix("It is not at \(entry.path)."))
+        #expect(entry.notOpenedMessage.contains("Add Apps"))
+    }
+
+    /// The grid in the window goes by this. By its path, a folder was another one under a new name, and
+    /// the grid went back to its first page.
+    @Test func aRenamedFolderIsStillTheSameFolder() async throws {
+        let dev = try await addFolder("Dev", inDock: false), work = try await addFolder("Work", inDock: false)
+        #expect(dev.diskID != work.diskID)
+        #expect(store.loadFolder(named: "Dev")?.diskID == dev.diskID)
+        for name in ["Tools", "TOOLS"] {
+            try store.renameFolder(try #require(store.folders.first { $0.diskID == dev.diskID }), to: name)
+            #expect(try folder(name).diskID == dev.diskID, "\(name)")
+        }
+        try store.deleteFolder(try folder("TOOLS"))
+        #expect(try await addFolder("TOOLS", inDock: false).diskID != dev.diskID, "a new folder in its place")
+    }
+
+    /// The grid outlives a new folder name, so what it asks for can come with the app as it was before.
+    @Test func anAppIsRemovedFromAFolderRenamedSince() async throws {
+        let dev = try await addFolder("Dev", inDock: false)
+        #expect(store.addApps(to: dev, appURLs: try ["Alpha.app", "Beta.app"].map(makeApp)).isEmpty)
+        let alpha = try folder("Dev").apps[0]
+        try store.renameFolder(try folder("Dev"), to: "Tools")
+        store.removeApp(from: try folder("Tools"), app: alpha)
+        #expect(try names(in: "Tools") == ["Beta"])
+        #expect(store.failure == nil)
     }
 
     /// Reset app names in the sidebar came and went only when something else redrew it.

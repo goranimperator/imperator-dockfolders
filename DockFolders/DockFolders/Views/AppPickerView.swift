@@ -2,19 +2,17 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 private struct PickerApp: Identifiable {
-    /// `AppDiscovery.identityPath(of:)`: what "Added", the selection and the
-    /// open panel's duplicate check compare.
     let id: String
     let url: URL
     let name: String
     let icon: NSImage
 
-    init(url: URL) {
-        self.url = url
-        self.name = url.deletingPathExtension().lastPathComponent
-        // BrandBook 22.2: resolve symlinks for Cryptex-mounted apps.
-        self.id = AppDiscovery.identityPath(of: url)
-        self.icon = NSWorkspace.shared.icon(forFile: id)
+    init(_ app: FoundApp) {
+        id = app.id
+        url = app.url
+        name = app.name
+        // BrandBook 22.2: resolve symlinks for Cryptex-mounted apps, as the id has.
+        icon = NSWorkspace.shared.icon(forFile: id)
     }
 
     static func byName(_ a: PickerApp, _ b: PickerApp) -> Bool {
@@ -122,11 +120,11 @@ struct AppPickerView: View {
             // run on the main thread in onAppear, which froze the sheet while
             // it ran. The scan is `@concurrent`, at this task's priority
             // (user-initiated); the icons are read back on the main actor.
-            let urls = await AppDiscovery.installedApps()
+            let found = await AppDiscovery.installedApps()
             // Closing the sheet stops the scan part way.
             guard !Task.isCancelled else { return }
             // Apps chosen with Choose Apps while the scan ran stay in the list.
-            allApps = urls.map(PickerApp.init(url:)).merging(allApps, identity: \.id, by: PickerApp.byName)
+            allApps = found.map(PickerApp.init).merging(allApps, identity: \.id, by: PickerApp.byName)
             isScanning = false
         }
         .onChange(of: folder.apps) {
@@ -167,7 +165,7 @@ struct AppPickerView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
-        .contentShape(Rectangle())
+        .expandTapTarget()
         .onTapGesture { toggle(app) }
         .opacity(alreadyAdded ? 0.5 : 1.0)
         // One element that says its name and whether it is picked. The tap is not something
@@ -196,7 +194,7 @@ struct AppPickerView: View {
         // away, so every app in this sheet is added by the same Done button.
         // An app the list already holds under another path (Safari picked inside
         // its Cryptex) selects that row rather than adding a second one.
-        let chosen = panel.urls.map(PickerApp.init(url:)).filter { !addedPaths.contains($0.id) }
+        let chosen = panel.urls.map { PickerApp(FoundApp(url: $0)) }.filter { !addedPaths.contains($0.id) }
         allApps = allApps.merging(chosen, identity: \.id, by: PickerApp.byName)
         selected.formUnion(chosen.map(\.id))
         // A search term that does not match the chosen app would hide the row

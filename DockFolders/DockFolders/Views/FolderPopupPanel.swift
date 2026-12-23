@@ -297,15 +297,15 @@ class FolderPopupController {
     /// `pointer` is where the pointer was at the click.
     func show(folder: DockFolder, tileFrame: NSRect?, pointer: NSPoint) {
         guard !isEcho(folderName: folder.name) else { return }
+        // The tile says which screen the Dock is on; the pointer is the
+        // fallback when Accessibility is not granted.
+        guard let screen = Self.screen(ofTile: tileFrame) ?? Self.screen(containing: pointer) ?? NSScreen.screens.first
+        else { return }
 
         closePanel()
 
         let panel = cachedPanel ?? PopupPanel.make()
         cachedPanel = nil
-
-        // The tile says which screen the Dock is on; the pointer is the
-        // fallback when Accessibility is not granted.
-        let screen = Self.screen(ofTile: tileFrame) ?? Self.screen(containing: pointer) ?? NSScreen.screens[0]
         currentScreen = screen
 
         // One view per show, measured once. The arrow is drawn at the centre
@@ -313,15 +313,18 @@ class FolderPopupController {
         let pages = FolderPopupView.pages(of: folder)
         let pager = PopupPager(pageCount: pages.count)
         pager.onSwipeStart = { [weak self] in self?.pointerLeaving?.waitsForPointer = true }
+        let labels = DockFoldersPath.loadLabels(in: folder.url)
         pager.onOpen = { [weak self] app in
-            NSWorkspace.shared.open(app.url)
+            // Whether it is there is asked first, or macOS could put up an alert of its own.
+            let opened = FileManager.default.fileExists(atPath: app.path) && NSWorkspace.shared.open(app.url)
             self?.dismiss()
+            if !opened { Self.tellNotOpened(app, as: labels[app.localURL.lastPathComponent] ?? app.name) }
         }
         let iconSize = PopupIconSize.current
         let hostingView = NSHostingView(rootView: FolderPopupView(
             folder: folder,
             pages: pages,
-            labels: DockFoldersPath.loadLabels(in: folder.url),
+            labels: labels,
             scale: screen.backingScaleFactor,
             pager: pager
         ))
@@ -391,6 +394,21 @@ class FolderPopupController {
         }
     }
 
+    /// The popup has closed by now, so an app that did not open would leave the user with nothing.
+    private static func tellNotOpened(_ app: AppEntry, as name: String) {
+        // From the run loop, once the click or VoiceOver's press is over. Not a `Task`: an alert
+        // that runs inside one holds up every other until it is closed.
+        RunLoop.main.perform {
+            MainActor.assumeIsolated {
+                NSApp.activate()
+                let alert = NSAlert()
+                alert.messageText = "Could not open \(name)"
+                alert.informativeText = app.notOpenedMessage
+                alert.runModal()
+            }
+        }
+    }
+
     /// Mouse moves come far faster than the screen redraws, so the tile is read
     /// at most once a frame, and once more after the last move so the popup
     /// ends where the tile does.
@@ -414,12 +432,12 @@ class FolderPopupController {
         lastTileRead = .now
         guard let panel = panel,
               let tile = trackedTile,
-              let tileFrame = DockIconLocator.shared.frame(of: tile) ?? findTileAgain()
+              let tileFrame = DockIconLocator.shared.frame(of: tile) ?? findTileAgain(),
+              // Looked up per move, not cached: the Dock moves to whichever display
+              // it is summoned on.
+              let screen = Self.screen(ofTile: tileFrame) ?? currentScreen
         else { return }
 
-        // Looked up per move, not cached: the Dock moves to whichever display
-        // it is summoned on.
-        let screen = Self.screen(ofTile: tileFrame) ?? currentScreen ?? NSScreen.screens[0]
         // Sideways only: the tile shrinks when the pointer leaves it for the popup.
         var frame = panel.frame
         frame.origin.x = PopupPlacement.origin(

@@ -50,8 +50,9 @@ struct FolderDetailView: View {
                     }
                 )
                 // One carousel per folder, so switching folders starts on page one
-                // instead of animating the last folder's icons into this one's.
-                .id(folder.url)
+                // instead of animating the last folder's icons into this one's. A
+                // new name keeps it, with its page and a name being typed.
+                .id(folder.diskID)
             }
         }
         .onChange(of: isArranging) { _, arranging in

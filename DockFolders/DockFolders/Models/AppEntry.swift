@@ -3,11 +3,20 @@ import AppKit
 
 struct AppEntry: Identifiable, Hashable {
     let id: String
-    let name: String
     let url: URL
     let localURL: URL
     let icon: NSImage
 
+    /// The name the Finder shows. Read when it is first asked for: the names of all apps would make
+    /// the first popup after login wait.
+    var name: String {
+        if let name = Self.names[id] { return name }
+        let name = AppScan.appName(at: url.resolvingSymlinksInPath())
+        Self.names[id] = name
+        return name
+    }
+
+    private static var names: [String: String] = [:]
     private static var iconCache: [String: (stamp: Date?, icon: NSImage)] = [:]
 
     /// When the app's `Info.plist` last changed. An update rewrites it, so a
@@ -21,6 +30,7 @@ struct AppEntry: Identifiable, Hashable {
 
     static func clearIconCache() {
         iconCache.removeAll()
+        names.removeAll()
         popupIcons.removeAll()
         popupIconsInFlight.removeAll()
         popupIconGeneration += 1
@@ -34,19 +44,26 @@ struct AppEntry: Identifiable, Hashable {
         let resolved = URL(filePath: path, directoryHint: .checkFileSystem).resolvingSymlinksInPath().fileSystemPath
         let icon = NSWorkspace.shared.icon(forFile: resolved)
         iconCache[path] = (stamp, icon)
+        names[path] = nil   // an update can change it too
         return icon
     }
 
     init(localURL: URL, resolvedURL: URL) {
         self.localURL = localURL
         self.url = resolvedURL
-        self.name = resolvedURL.deletingPathExtension().lastPathComponent
         self.id = resolvedURL.fileSystemPath
         self.icon = Self.cachedIcon(forFile: resolvedURL.fileSystemPath)
     }
 
     /// Where the app is on disk, which is what its id is made of.
     var path: String { id }
+
+    /// What the alert says when the app did not open.
+    var notOpenedMessage: String {
+        FileManager.default.fileExists(atPath: path)
+            ? "macOS could not open the app at \(path)."
+            : "It is not at \(path). If you moved it, pick it again in Add Apps. If it is on a drive, connect the drive."
+    }
 
     func hash(into hasher: inout Hasher) {
         hasher.combine(id)

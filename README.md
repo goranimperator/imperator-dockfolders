@@ -180,8 +180,9 @@ default.
   drive keeps its own switch, even next to another drive with the same name. **Choose
   Apps** in the picker opens a file dialog and reaches an app anywhere, however deep and on any
   volume.
-- **An app you moved** on disk shows as Missing. Pick it again in **Add Apps**: it takes its old
-  place in the DockFolder and keeps the name you typed. A DockFolder holds one app per file name.
+- **An app you moved** on disk shows as Missing. A click on it in the popup says where it should be.
+  Pick it again in **Add Apps**: it takes its old place in the DockFolder and keeps the name you
+  typed. A DockFolder holds one app per file name.
   While that app is on disk, the picker leaves out another one with the same file name and tells
   you which. An app on a drive that is not connected counts as Missing.
 - **Double-click** a folder name or an app label to rename it. You can also right-click an app in the
@@ -354,9 +355,10 @@ State on disk:
 
 ## Release
 
-Cut with `make release VERSION=x.y.z`. It refuses a dirty tree, stamps `MARKETING_VERSION` and
-`CURRENT_PROJECT_VERSION` into the project, builds and signs the zip, commits, tags, pushes, and
-publishes the GitHub release with `RELEASE_NOTES.md` as the body.
+Cut with `make release VERSION=x.y.z`. It refuses a dirty tree, builds and signs the zip, writes
+`MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` into the project, commits, tags, pushes, and
+publishes the GitHub release with `RELEASE_NOTES.md` as the body. If the build fails, the project is
+unchanged.
 
 ```bash
 make dist VERSION=x.y.z

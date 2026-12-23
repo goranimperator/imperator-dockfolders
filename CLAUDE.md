@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 macOS app (Swift/SwiftUI/AppKit) that creates custom app folder shortcuts in the Dock. Minimum macOS 27.3, no App Sandbox.
 
-This app is part of the Imperator family. Visual + structural rules live in the **Imperator Apps BrandBook** at `https://github.com/goranimperator/imperator-apps-brandbook`: pull and read it before doing any UI work. DockFolders is already aligned: forced dark mode, brand-only red accent (`#A01818` via `AppColors.brand`, never bare `Color.accentColor`), and the standard `AppColors` / `PillIconButton` / `ViewExtensions` boilerplate is in place.
+This app is part of the Imperator family. Visual + structural rules live in the **Imperator Apps BrandBook** at `https://github.com/goranimperator/imperator-apps-brandbook`: pull and read it before doing any UI work. DockFolders is already aligned: forced dark mode, brand-only red accent (`#A01818` via `AppColors.brand`, never bare `Color.accentColor`), and the standard `AppColors` / `PillIconButton` / `ViewExtensions` boilerplate is in place (`AppColors` with only the tokens this app uses, as BrandBook 2.6 allows).
 
 ## Build, deploy, run
 
@@ -63,8 +63,8 @@ and it refuses every listener, so no test can restart the Dock, write to the rea
 mouse. Keep it that way: no `Process`, `CFPreferences` or
 real path in a tested file. The one exception is `AppScan.swift`: it names the folders apps live in
 and only reads them, and its tests search a temporary directory. `AppDiscovery.swift` is in the target
-for `identityPath(of:)` alone: no test may call `installedApps()`, which searches the real folders and
-drives. A new file that a tested file uses goes into both targets.
+for `identityPath(of:)` and `FoundApp`: no test may call `installedApps()`, which searches the real
+folders and drives. A new file that a tested file uses goes into both targets.
 `UpdateChecker` makes one network call, `fetch`. Its tests make checkers of their own, with settings
 in memory (`MemoryDefaults`) and an answer of their own in `fetch`, so none asks GitHub or leaves a
 file behind. No test may use `UpdateChecker.shared`.
@@ -114,6 +114,17 @@ on its first page. An icon drawn before that stays until the folder changes or R
 launch would restart the Dock. In an arranged folder `addApps` writes the order anew, what is shown and
 then the new ones in the order given (the picker gives them by name), so an app that was removed and
 is added back goes last.
+
+An app has the name the Finder shows (`AppScan.appName(at:)`), in every list and in the order of a folder
+never arranged. It is asked for by the app's real path, since a symlink has a name of its own. Until
+2026-12-23 it was the file's name: FindMy for Find My. `AppEntry` reads it when it is first asked for and
+keeps it until the app is updated: a name costs 0.1 to 0.2 ms, and reading them all again at each reload
+made one more than twice as slow (3.6 to 9 ms for 63 apps). The picker's names are read with the scan
+(`FoundApp`), off the main actor. Typed names and `.apporder` still go by file name.
+
+`DockFolder.id` is the folder's path and changes with its name. `diskID`, its number on disk, does not:
+the grid in the window goes by that one (`.id(folder.diskID)`), so a new folder name keeps the page and a
+name field that is open.
 
 Folder and file URLs are built with `appending(path:directoryHint: .checkFileSystem)` and
 `URL(filePath:directoryHint: .checkFileSystem)`: a URL to a directory that exists on disk ends with
@@ -184,6 +195,10 @@ code), so the mirror went and the upkeep deletes the old copy. The
 upkeep also deletes the launcher of a folder with no tile in the Dock, unless the Dock's list reads
 empty.
 
+Folders whose names differ only in case, spaces, dots and hyphens ("Dev 1", "dev-1") share a launcher
+bundle id. Leave it so: each launcher starts itself, also while another still runs (tried with three
+stand-ins, 2026-12-23), and the Dock keeps the id with the tile, so a new one is a risk to Docks that work.
+
 Launcher bundle lifecycle rules (each guards against a real, observed white-Dock-tile bug):
 - Bundles are built in a **unique staging dir** and atomically swapped into place: the Dock
   re-harvests tile icons when a bundle changes on disk, and a harvest that catches a half-written
@@ -239,6 +254,7 @@ If a macOS update changes how the glass looks, 24.2 says what to check.
 
 - Place: `PopupPlacement.origin(of:over:pointer:on:)`, tested. The tip of the arrow meets what one sees of the icon, at every icon size: a point and a tenth of the tile's short side under the top of the tile. An icon has 100 of 1024 parts of air on each side, and the Dock's tile is 2 points wider and 14 higher than its icon, with its lower edge in the same place when the Dock magnifies (read from the Dock 2026-12-23, icons of 32 points, 48 magnified). Until then the tip was 25 points over the tile's middle. For an icon of 48 points that is the same place, tuned there by eye, and for one of 128 it was 31 points into the icon. Accessibility does not say where in its tile the icon is: that it is 2 points under the top is worked out from the frames of the tile and the Dock, and no tile of a Dock on the side was read. `updatePanelPosition` follows the tile sideways only, since the tile shrinks when the pointer leaves it for the popup.
 - Dismissal: outside mouse-downs fed from `DockClickListener` (see Popup latency) + local Escape-key monitor. The README promises that the app never sees what is typed in other apps: no global key monitor (there was one until 2026-12-22) and no key events in a tap. `panel.makeKey()` in `show()` is what brings Escape to the local one, so it must stay. The panel has the keyboard also while another app is in front: a probe panel made the same way kept it while a stand-in launcher started and ended beside it (five of five runs, 2026-12-22, with no key pressed). The 200ms pointer check (`checkMouseDismiss`) skips while the mouse button is down, and asks `PointerLeaving` (`PopupPlacement.swift`), one for each popup that opens. It closes the popup when the pointer is neither in it nor below it, where the Dock is. While `waitsForPointer` is set the popup stays until the pointer has been in it. A click-and-drag swipe sets it, so one released past the panel's side does not close the popup mid page turn. So does a popup that opens with the pointer somewhere else: VoiceOver and the keyboard press a Dock tile without the pointer, and until 2026-12-23 the popup was gone again within 0.2 s. Where the pointer was at the press comes from the launcher's file. `dismiss()` drops the content view, the folder's icons and its pager with it, while the panel waits hidden; `show()` builds a fresh hosting view each time. The fast path only counts a mouse-up as a Dock click (`DockPress.isClick`) if the button went down within 12pt of it, less than 0.4s before, with Control not held: Control-click and a long press open the Dock's own menu and run no launcher, so the popup stays shut. Option-click runs the launcher and stays fast. A Command-click on a folder's tile, which the Dock would answer by showing the launcher in `.launchers` in the Finder, is taken from the Dock (down, drags and up) and opens the popup on release, as a plain click does (Goran, 2026-12-21). Every other event passes untouched. A press from before the popup opened does not close it (`shownAt`): nothing waits for the listener, so a busy app can hear a click after the launcher's notice of the same click. The Dock menu's own "Show in Finder" still shows the launcher; that menu is the Dock's.
+- An app that does not open: the popup closes and an alert says so, with the path (`tellNotOpened`). Whether the app is there is asked first, or macOS could put up an alert of its own. The alert runs from `RunLoop.main.perform` and not from a `Task`: inside one it would hold up every other task until it is closed. While an alert or a file dialog is up, `openFolderPopup` opens nothing and brings the app forward, because a modal window takes every click and its run loop mode stops the popup's timer.
 - Paging: trackpad swipe, mouse wheel, page dots, and click-and-drag (ported from MenuBarFolders). An app cell is not a tap gesture: one `DragGesture(minimumDistance: 0)` decides, so a press that never travels launches the app and a swipe that started on an icon never does.
 - Cell width comes from `PopupIconSize` (Settings → Folder panel → Icon sizes, `popupIconSize`: xs 40/60, s 52/72 the default, m 64/88 (the size before sizes existed), l 76/104, xl 88/120 as icon/cell pt, label font 9/10/11/12/13, header font 16/18/20/20/20; `headerGap` under the folder name is measured per size, 3/2/0/-1/-2pt, so the name sits as far from the first row of icon art as from the top edge of the panel, because the art has its own margin inside its frame that grows with the icon; the Settings control is own buttons, not a radio-group `Picker`, which overwrote the stored value when the window opened) and is uniform across the grid so layout stays aligned even when the "Cut app names" setting truncates names: that toggle only changes line count, never cell size. Empty placeholder cells and `pageWidth` use the same width.
 - Custom app labels always render in full (2 lines) regardless of cut mode.
@@ -332,8 +348,7 @@ gestures took every first right-click, and the menu came at the second (macOS 27
 listener takes the click it opens the menu for, so it ends an open name field itself. AppKit calls the
 listeners of a window in an order that changes from run to run, so `ClickAwayEndsEditing` may not hear
 that click. Both menus call `comeForwardForTyping()` before the field opens: a right-click leaves another
-app in front, and what is typed would go there. One case does nothing: with the open folder's own name half typed, the click saves that name, the
-grid is made anew (`.id(folder.url)`), and Rename in the menu belongs to the old grid.
+app in front, and what is typed would go there.
 
 ### VoiceOver
 
@@ -504,8 +519,9 @@ Toggle rules that follow from this (BrandBook 7.2):
 with the `imperator-release` skill: audit first, tag and publish last, never without Goran's
 explicit word. Version lives in `MARKETING_VERSION` in `project.pbxproj`; `CURRENT_PROJECT_VERSION`
 is the commit count INCLUDING the release commit: `git rev-list --count HEAD` plus one, since
-that commit does not exist yet when the target stamps the number. `make release` does this;
-`RELEASE_BUILD_NUMBER` in the Makefile is the value, not `BUILD_NUMBER`.
+that commit does not exist yet when the target stamps the number. `make release` does this, after the
+build has worked, so a build that fails leaves the tree clean for the next try. `RELEASE_BUILD_NUMBER` in
+the Makefile is the value, not `BUILD_NUMBER`.
 
 **Every release includes a README pass, before anything is tagged.** Not optional, not a
 nice-to-have: Goran has called this out explicitly. Walk the README section by section against

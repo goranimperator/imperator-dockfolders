@@ -132,7 +132,7 @@ struct FolderListView: View {
                 }
             } else {
                 nameAndCount(folder)
-                    .contentShape(Rectangle())
+                    .expandTapTarget()
                     .simultaneousGesture(TapGesture(count: 2).onEnded { startRename(folder) })
                     // The tap that selects the row is on all of it, which VoiceOver cannot press.
                     .accessibilityElement(children: .combine)
@@ -180,7 +180,7 @@ struct FolderListView: View {
         .padding(.horizontal, Self.gap)
         .padding(.vertical, Self.gap / 2)
         // Hit testing goes last, so the whole padded row selects.
-        .contentShape(Rectangle())
+        .expandTapTarget()
         .onTapGesture { selectedFolder = folder }
         .contextMenu {
             Button(folder.isInDock ? "Remove from Dock" : "Add to Dock") {
@@ -206,7 +206,7 @@ struct FolderListView: View {
                 .truncationMode(.tail)
                 .foregroundStyle(.primary)
             // Brandbook 3.2: status and metadata are 11pt regular, under the name.
-            Text("\(folder.apps.count) apps")
+            Text(folder.appCountText)
                 .font(.system(size: 11))
                 .lineLimit(1)
                 .foregroundStyle(.secondary)

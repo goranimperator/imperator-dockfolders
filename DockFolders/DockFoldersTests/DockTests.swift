@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import Testing
 
 /// The Dock queue, the launchers and what a folder holds, against the Dock in `Support.swift`. One
@@ -889,6 +890,21 @@ final class DockTests {
         try await rebuild(on: occasion)
         #expect(FileManager.default.fileExists(atPath: icon.path(percentEncoded: false)))
         #expect(TestDock.restarts == 2)
+    }
+
+    /// Given one large picture for the folder, macOS made six sizes itself, in three times the time and
+    /// with ten faults in the system's log.
+    @Test func aFolderAndItsLauncherHaveAnIconInTenSizes() async throws {
+        let dev = try await addFolder("Dev")
+        let launcher = try Data(contentsOf: TestDock.launchers.appending(path: "Dev.app/Contents/Resources/AppIcon.icns"))
+        // The Finder keeps a folder's icon in the resource fork of a hidden file, after a header.
+        let fork = try Data(contentsOf: dev.url.appending(path: "Icon\r/..namedfork/rsrc"))
+        let folder = Data(fork[try #require(fork.range(of: Data("icns".utf8))).lowerBound...])
+        for (what, file) in [("folder", folder), ("launcher", launcher)] {
+            let source = try #require(CGImageSourceCreateWithData(file as CFData, nil))
+            let sizes = (0..<CGImageSourceGetCount(source)).compactMap { CGImageSourceCreateImageAtIndex(source, $0, nil)?.width }
+            #expect(sizes.sorted() == [16, 32, 32, 64, 128, 256, 256, 512, 512, 1024], "\(what)")
+        }
     }
 
     /// Refresh all asks the Dock when its turn comes, after the removal queued before it.

@@ -23,7 +23,13 @@ nonisolated enum IconGenerator {
     /// replaced, so the Dock has to restart to show it.
     @concurrent static func generateIcon(for folderURL: URL, makeLauncher: Bool) async -> Bool {
         guard let icon = renderIcon(for: folderURL), !Task.isCancelled else { return false }
-        NSWorkspace.shared.setIcon(NSImage(cgImage: icon, size: .zero), forFile: folderURL.fileSystemPath, options: [])
+        if let sizes = tenSizes(of: icon) {
+            // Every size, not the large one alone: macOS then made the others itself, three times as
+            // slowly, with ten faults in the system's log.
+            let picture = NSImage(size: NSSize(width: canvas / 2, height: canvas / 2))
+            for size in sizes { picture.addRepresentation(NSBitmapImageRep(cgImage: size.image)) }
+            NSWorkspace.shared.setIcon(picture, forFile: folderURL.fileSystemPath, options: [])
+        }
         guard makeLauncher else { return false }
         return LauncherGenerator.generateLauncher(for: folderURL, icon: icon)
     }
@@ -97,6 +103,28 @@ nonisolated enum IconGenerator {
                     }
                 }
             }
+        }
+    }
+
+    /// `icon` in the sizes an icon file holds: 16, 32, 128, 256 and 512 points at 1x and 2x, each a
+    /// bitmap of exactly its pixels. Nil when one could not be drawn.
+    static func tenSizes(of icon: CGImage) -> [(scale: Int, image: CGImage)]? {
+        var sizes: [(scale: Int, image: CGImage)] = []
+        for points in [16, 32, 128, 256, 512] {
+            for scale in [1, 2] {
+                let side = points * scale
+                guard let image = side == icon.width ? icon : scaled(icon, to: side) else { return nil }
+                sizes.append((scale, image))
+            }
+        }
+        return sizes
+    }
+
+    /// `icon` drawn into a bitmap of `side` by `side` pixels, its own color space.
+    private static func scaled(_ icon: CGImage, to side: Int) -> CGImage? {
+        bitmap(side: side, space: icon.colorSpace) { context in
+            context.interpolationQuality = .high
+            context.draw(icon, in: CGRect(x: 0, y: 0, width: side, height: side))
         }
     }
 

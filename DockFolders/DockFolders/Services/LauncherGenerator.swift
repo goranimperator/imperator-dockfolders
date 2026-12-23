@@ -175,40 +175,28 @@ nonisolated class LauncherGenerator {
         return changed
     }
 
-    /// Writes `icon` as the bundle's `Contents/Resources/AppIcon.icns`, with the
-    /// ten images an iconset holds: 16, 32, 128, 256 and 512 points at 1x and
-    /// 2x. Each is drawn from `icon` into a bitmap of exactly its pixel size,
-    /// and ImageIO writes the file, which takes the place of an iconset folder
-    /// and an `iconutil` process. The file is written only once it is complete.
+    /// Writes `icon` as the bundle's `Contents/Resources/AppIcon.icns`, in the ten
+    /// sizes of `IconGenerator.tenSizes(of:)`. ImageIO writes the file, which takes
+    /// the place of an iconset folder and an `iconutil` process. The file is written
+    /// only once it is complete.
     static func writeIcnsToBundle(_ icon: CGImage, at appURL: URL) {
         let resourcesURL = appURL.appending(path: "Contents/Resources")
         try? FileManager.default.createDirectory(at: resourcesURL, withIntermediateDirectories: true)
 
-        let slots = [16, 32, 128, 256, 512].flatMap { size in [(size, 1), (size, 2)] }
         let data = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(
-            data, UTType.icns.identifier as CFString, slots.count, nil
+        guard let sizes = IconGenerator.tenSizes(of: icon), let destination = CGImageDestinationCreateWithData(
+            data, UTType.icns.identifier as CFString, sizes.count, nil
         ) else { return }
 
-        for (size, scale) in slots {
-            let px = size * scale
-            guard let image = px == icon.width ? icon : scaled(icon, to: px) else { return }
+        for size in sizes {
             // 144 dpi marks the 2x image of a size, so it does not take the
             // place of the 1x image with the same pixel count.
-            let dpi = 72 * scale
+            let dpi = 72 * size.scale
             let properties = [kCGImagePropertyDPIWidth: dpi, kCGImagePropertyDPIHeight: dpi]
-            CGImageDestinationAddImage(destination, image, properties as CFDictionary)
+            CGImageDestinationAddImage(destination, size.image, properties as CFDictionary)
         }
         guard CGImageDestinationFinalize(destination) else { return }
         try? (data as Data).write(to: resourcesURL.appending(path: "AppIcon.icns"))
-    }
-
-    /// `icon` drawn into a bitmap of `px` by `px` pixels, its own color space.
-    private static func scaled(_ icon: CGImage, to px: Int) -> CGImage? {
-        IconGenerator.bitmap(side: px, space: icon.colorSpace) { context in
-            context.interpolationQuality = .high
-            context.draw(icon, in: CGRect(x: 0, y: 0, width: px, height: px))
-        }
     }
 
     static func ensureLaunchersDirectory() {

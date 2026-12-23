@@ -518,7 +518,7 @@
 				CODE_SIGN_IDENTITY = "Imperator Dev";
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 138;
+				CURRENT_PROJECT_VERSION = 155;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = NO;
@@ -527,7 +527,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = "Imperator DockFolders";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2026 Goran Imperator. MIT License.";
-				MARKETING_VERSION = 1.1.0.0;
+				MARKETING_VERSION = 1.1.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.dockfolders.app;
 				PRODUCT_NAME = "Imperator DockFolders";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -547,7 +547,7 @@
 				CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO;
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 138;
+				CURRENT_PROJECT_VERSION = 155;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -556,7 +556,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = "Imperator DockFolders";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2026 Goran Imperator. MIT License.";
-				MARKETING_VERSION = 1.1.0.0;
+				MARKETING_VERSION = 1.1.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.dockfolders.app;
 				PRODUCT_NAME = "Imperator DockFolders";
 				SWIFT_EMIT_LOC_STRINGS = YES;

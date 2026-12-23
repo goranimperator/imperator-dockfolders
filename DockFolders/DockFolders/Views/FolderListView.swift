@@ -232,6 +232,9 @@ struct FolderListView: View {
     }
 
     private func startRename(_ folder: DockFolder) {
+        // As it is now: the menu holds the folder from when it opened, and a name half typed in
+        // the header is saved while it is open, which gives the folder a new id.
+        guard let folder = store.folders.first(where: { $0.diskID == folder.diskID }) else { return }
         editedName = folder.name
         editingFolderID = folder.id
     }

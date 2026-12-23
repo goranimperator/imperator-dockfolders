@@ -40,7 +40,7 @@ final class DockClickListener {
 
     fileprivate func heardPress(_ press: DockPress, ofLeft isLeft: Bool) {
         if isLeft { lastPress = press }
-        pressed(Self.flipped(press.location), press.time)
+        pressed(NSPoint(fromTopLeft: press.location), press.time)
     }
 
     /// `taken` is the tile of a Command-click that was kept from the Dock.
@@ -55,7 +55,7 @@ final class DockClickListener {
     }
 
     fileprivate func tile(at point: CGPoint) -> FolderTile? {
-        tileAt(Self.flipped(point))
+        tileAt(NSPoint(fromTopLeft: point))
     }
 
     /// The system switched the listener off: it waited for an answer, or the grant is gone.
@@ -67,10 +67,21 @@ final class DockClickListener {
             taps = nil
         }
     }
+}
 
-    /// Mouse events count from the top left of the primary screen, AppKit from its bottom left.
-    private static func flipped(_ point: CGPoint) -> NSPoint {
-        NSPoint(x: point.x, y: (NSScreen.screens.first?.frame.height ?? 0) - point.y)
+// Mouse events and Accessibility count from the top left of the primary screen, AppKit from its bottom
+// left. The primary screen is `screens.first`, never `NSScreen.main`, the key window's: with two displays
+// of different heights that put every Dock tile off by the difference.
+
+extension NSPoint {
+    init(fromTopLeft point: CGPoint, screenHeight: CGFloat = NSScreen.screens.first?.frame.height ?? 0) {
+        self.init(x: point.x, y: screenHeight - point.y)
+    }
+}
+
+extension NSRect {
+    init(fromTopLeft rect: CGRect, screenHeight: CGFloat = NSScreen.screens.first?.frame.height ?? 0) {
+        self.init(x: rect.minX, y: screenHeight - rect.maxY, width: rect.width, height: rect.height)
     }
 }
 

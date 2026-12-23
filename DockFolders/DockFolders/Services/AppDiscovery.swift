@@ -1,6 +1,6 @@
-import Foundation
+import AppKit
 
-/// The apps the picker lists. File system reads only, off the main actor.
+/// The apps the picker lists, and any app's real path and icon. Reads the disk, also off the main actor.
 nonisolated enum AppDiscovery {
     /// Every app in the standard folders and on the drives switched on in Settings. Stops with
     /// what it has when the task around it is cancelled.
@@ -17,10 +17,16 @@ nonisolated enum AppDiscovery {
     static func identityPath(of url: URL) -> String {
         url.resolvingSymlinksInPath().fileSystemPath
     }
+
+    /// The app's icon, by its real path: a symlink's has an alias badge, and can be the wrong one for
+    /// the dark appearance (BrandBook 22.2).
+    static func icon(forFile path: String) -> NSImage {
+        NSWorkspace.shared.icon(forFile: identityPath(of: URL(filePath: path, directoryHint: .checkFileSystem)))
+    }
 }
 
 /// An app the picker can list, all but its icon. Made off the main actor, since it reads the disk.
-nonisolated struct FoundApp: Sendable {
+nonisolated struct FoundApp: Identifiable, Sendable {
     let url: URL
     /// `AppDiscovery.identityPath(of:)`: what "Added", the selection and the
     /// open panel's duplicate check compare.

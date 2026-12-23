@@ -264,38 +264,14 @@ class DockController {
         // spaces left `#`, `?` and `%` raw, and a name like "Dev #1" was stored
         // as a URL whose path stops at "Dev ".
         let urlString = URL(filePath: launcherPath, directoryHint: .checkFileSystem).absoluteString
-        // The plist below is XML: a folder named "Tools & Utils" made it invalid
-        // and `defaults` then silently added nothing.
-        let xmlURLString = urlString
-            .replacingOccurrences(of: "&", with: "&amp;")
-            .replacingOccurrences(of: "<", with: "&lt;")
-            .replacingOccurrences(of: ">", with: "&gt;")
-
-        let plistXML = """
-        <dict>
-            <key>tile-data</key>
-            <dict>
-                <key>file-data</key>
-                <dict>
-                    <key>_CFURLString</key><string>\(xmlURLString)</string>
-                    <key>_CFURLStringType</key><integer>15</integer>
-                </dict>
-            </dict>
-            <key>tile-type</key><string>file-tile</string>
-        </dict>
-        """
-
-        if let index {
-            var apps = SystemAccess.dockSection("persistent-apps")
-            let entry: [String: Any] = [
-                "tile-data": ["file-data": ["_CFURLString": urlString, "_CFURLStringType": 15]],
-                "tile-type": "file-tile",
-            ]
-            apps.insert(entry, at: min(index, apps.count))
-            return await writeDockSection("persistent-apps", entries: apps)
-        }
-        let status = await SystemAccess.run("/usr/bin/defaults", ["write", "com.apple.dock", "persistent-apps", "-array-add", plistXML])
-        return status == 0
+        let entry: [String: Any] = [
+            "tile-data": ["file-data": ["_CFURLString": urlString, "_CFURLStringType": 15]],
+            "tile-type": "file-tile",
+        ]
+        guard let index else { return await writeToDock("persistent-apps", "-array-add", value: entry) }
+        var apps = SystemAccess.dockSection("persistent-apps")
+        apps.insert(entry, at: min(index, apps.count))
+        return await writeToDock("persistent-apps", value: apps)
     }
 
     /// Takes the folder's tiles out of both Dock sections. True when the Dock's
@@ -345,12 +321,13 @@ class DockController {
         plist.removeAll { isTile($0, of: folderURL) }
 
         guard plist.count < before else { return .unchanged }
-        return await writeDockSection(section, entries: plist) ? .written : .failed
+        return await writeToDock(section, value: plist) ? .written : .failed
     }
 
-    private func writeDockSection(_ section: String, entries: [[String: Any]]) async -> Bool {
-        guard let data = try? PropertyListSerialization.data(fromPropertyList: entries, format: .xml, options: 0),
-              let xmlString = String(data: data, encoding: .utf8) else { return false }
-        return await SystemAccess.run("/usr/bin/defaults", ["write", "com.apple.dock", section, xmlString]) == 0
+    /// Writes a whole section of the Dock's list or, with `-array-add`, one entry after the others.
+    private func writeToDock(_ target: String..., value: Any) async -> Bool {
+        guard let data = try? PropertyListSerialization.data(fromPropertyList: value, format: .xml, options: 0),
+              let xml = String(data: data, encoding: .utf8) else { return false }
+        return await SystemAccess.run("/usr/bin/defaults", ["write", "com.apple.dock"] + target + [xml]) == 0
     }
 }

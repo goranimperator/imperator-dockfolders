@@ -39,10 +39,7 @@ struct AppEntry: Identifiable, Hashable {
     private static func cachedIcon(forFile path: String) -> NSImage {
         let stamp = iconStamp(of: path)
         if let cached = iconCache[path], cached.stamp == stamp { return cached.icon }
-        // BrandBook 22.2: resolve symlinks before reading the icon so Cryptex-
-        // mounted apps return the correct appearance-aware artwork.
-        let resolved = URL(filePath: path, directoryHint: .checkFileSystem).resolvingSymlinksInPath().fileSystemPath
-        let icon = NSWorkspace.shared.icon(forFile: resolved)
+        let icon = AppDiscovery.icon(forFile: path)
         iconCache[path] = (stamp, icon)
         names[path] = nil   // an update can change it too
         return icon
@@ -130,10 +127,7 @@ extension AppEntry {
         // An app that is not on disk keeps the workspace's blank icon, drawn
         // live, so its own shows once its drive is back.
         for key in keys where FileManager.default.fileExists(atPath: key.path) {
-            // BrandBook 22.2, as in cachedIcon(forFile:).
-            let resolved = URL(filePath: key.path, directoryHint: .checkFileSystem).resolvingSymlinksInPath().fileSystemPath
-            drawn[key] = drawPopupIcon(NSWorkspace.shared.icon(forFile: resolved),
-                                       points: key.points, scale: key.scale)
+            drawn[key] = drawPopupIcon(AppDiscovery.icon(forFile: key.path), points: key.points, scale: key.scale)
         }
         return drawn
     }
@@ -145,21 +139,13 @@ extension AppEntry {
     /// average of what a hosting view draws, from XS to XL; drawn in pixels
     /// instead it was 1.3-2.4 at XL.
     nonisolated private static func drawPopupIcon(_ image: NSImage, points: CGFloat, scale: CGFloat) -> CGImage? {
-        let side = Int((points * scale).rounded())
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8,
-                                      bytesPerRow: 0, space: space,
-                                      bitmapInfo: CGBitmapInfo(alpha: .premultipliedLast))
-        else { return nil }
-        context.interpolationQuality = .high
-        context.scaleBy(x: scale, y: scale)
-        NSAppearance(named: .darkAqua)?.performAsCurrentDrawingAppearance {
-            NSGraphicsContext.saveGraphicsState()
-            NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
-            image.draw(in: NSRect(x: 0, y: 0, width: points, height: points),
-                       from: .zero, operation: .sourceOver, fraction: 1)
-            NSGraphicsContext.restoreGraphicsState()
+        IconGenerator.bitmap(side: Int((points * scale).rounded())) { context in
+            context.interpolationQuality = .high
+            context.scaleBy(x: scale, y: scale)
+            IconGenerator.drawDark(into: context) {
+                image.draw(in: NSRect(x: 0, y: 0, width: points, height: points),
+                           from: .zero, operation: .sourceOver, fraction: 1)
+            }
         }
-        return context.makeImage()
     }
 }

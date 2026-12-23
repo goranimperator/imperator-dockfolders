@@ -41,7 +41,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // re-harvests their tile icons (regeneration invalidates the Dock's icon
         // cache, which otherwise shows a white tile).
         DockController.shared.maintainLaunchers()
-        let showWindow = UserDefaults.standard.object(forKey: "showMainWindow") as? Bool ?? true
+        let showWindow = UserDefaults.standard.object(forKey: SettingsKey.showMainWindow) as? Bool ?? true
         if showWindow && !CommandLine.arguments.contains("--background") {
             showMainWindow()
         }
@@ -202,13 +202,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard let folderName = parts.first, !folderName.isEmpty else { return }
 
         var pointer: NSPoint?
-        if parts.count >= 3,
-           let mx = Double(parts[1]),
-           let my = Double(parts[2]) {
-            // CGEvent coordinates flip against the primary screen; NSScreen.main
-            // is the key window's screen.
-            let screenH = NSScreen.screens.first?.frame.height ?? 0
-            pointer = NSPoint(x: mx, y: screenH - my)
+        if parts.count >= 3, let x = Double(parts[1]), let y = Double(parts[2]) {
+            pointer = NSPoint(fromTopLeft: CGPoint(x: x, y: y))
         }
 
         openFolderPopup(named: folderName, pointer: pointer)

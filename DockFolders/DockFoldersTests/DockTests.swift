@@ -74,6 +74,22 @@ final class DockTests {
         #expect(TestDock.restarts == 2)
     }
 
+    /// A folder added last and one that takes another's place are written in two ways.
+    @Test func aTileIsWrittenAsTheDockWritesIt() async throws {
+        let name = "Café & <Bar>"
+        try await addFolder(name)
+        let added = try #require(TestDock.sections["persistent-apps"]) as NSArray
+        for (from, to) in [(name, "Work"), ("Work", name)] {
+            try store.renameFolder(try folder(from), to: to)
+            try await settle()
+        }
+        #expect(TestDock.sections["persistent-apps"] as NSArray? == added)
+
+        TestDock.sections = [:]
+        TestDock.addTile(forAppAt: TestDock.launchers.fileSystemPath + "/\(name).app")
+        #expect(TestDock.sections["persistent-apps"] as NSArray? == added)
+    }
+
     /// On a disk that ignores case `dev.app` and `Dev.app` are one file, so deleting the old
     /// launcher deleted the new one and left the tile dead.
     @Test func aRenameInCaseOnlyKeepsTheLauncher() async throws {
@@ -186,10 +202,26 @@ final class DockTests {
         let outside = SystemAccess.applicationSupport.appending(path: "outside")
         try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: false)
         #expect(store.loadFolder(named: "Dev")?.name == "Dev")
+        #expect(store.loadFolder(named: "Gone") == nil)
         for name in ["../outside", "Dev/../../outside", ".launchers", ".."] {
             try #require(FileManager.default.fileExists(atPath: DockFoldersPath.baseURL.fileSystemPath + "/" + name))
             #expect(store.loadFolder(named: name) == nil, "\(name)")
         }
+    }
+
+    /// The popup can open a folder that is not in the list yet. Not compared by id: the tests' directory
+    /// is behind a symlink, which only the list's paths have followed.
+    @Test func aFolderLoadedByNameIsTheOneInTheList() async throws {
+        let dev = try await addFolder("Dev")
+        store.saveGridConfig(for: dev, config: GridConfig(columns: 5, itemsPerPage: 10))
+        #expect(store.addApps(to: dev, appURLs: [try makeApp("Foo.app")]).isEmpty)
+        try await settle()
+        let found = try #require(store.loadFolder(named: "Dev"))
+        #expect(found.name == "Dev")
+        #expect(try found.diskID == folder("Dev").diskID)
+        #expect(found.apps.map(\.name) == ["Foo"])
+        #expect(found.isInDock)
+        #expect(found.gridConfig == GridConfig(columns: 5, itemsPerPage: 10))
     }
 
     // MARK: - Adding apps
@@ -692,6 +724,15 @@ final class DockTests {
         let found = [app, link].map(FoundApp.init)
         #expect(found.map(\.name) == ["Find It", "Find It"])
         #expect(found[0].id == found[1].id)
+    }
+
+    /// macOS puts an alias badge on the icon of a symlink.
+    @Test func anAppReachedByASymlinkHasItsOwnIcon() throws {
+        let app = try makePaintedApp("Alpha"), link = Self.disk.appending(path: "Link.app")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: app)
+        let icons = [app, link].map { AppDiscovery.icon(forFile: $0.fileSystemPath).tiffRepresentation }
+        #expect(icons[0] != nil)
+        #expect(icons[0] == icons[1])
     }
 
     @Test(arguments: [(0, "0 apps"), (1, "1 app"), (2, "2 apps")])

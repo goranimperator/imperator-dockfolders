@@ -159,10 +159,18 @@ final class FolderStore {
         guard (try? FolderNameError.check(name)) != nil else { return nil }
         let folderURL = Self.baseURL.appending(path: name, directoryHint: .checkFileSystem)
         guard fm.fileExists(atPath: folderURL.fileSystemPath) else { return nil }
-        let apps = loadApps(in: folderURL)
-        let isInDock = DockController.shared.isFolderInDock(folderURL)
-        let gridConfig = DockFoldersPath.loadGridConfig(in: folderURL)
-        return DockFolder(id: folderURL.fileSystemPath, diskID: Self.diskID(of: folderURL), name: name, apps: apps, isInDock: isInDock, gridConfig: gridConfig)
+        return readFolder(at: folderURL)
+    }
+
+    private func readFolder(at url: URL) -> DockFolder {
+        DockFolder(
+            id: url.fileSystemPath,
+            diskID: Self.diskID(of: url),
+            name: url.lastPathComponent,
+            apps: loadApps(in: url),
+            isInDock: DockController.shared.isFolderInDock(url),
+            gridConfig: DockFoldersPath.loadGridConfig(in: url)
+        )
     }
 
     func refreshAll() {
@@ -193,13 +201,7 @@ final class FolderStore {
 
         let allFolders = contents
             .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
-            .map { folderURL in
-                let name = folderURL.lastPathComponent
-                let apps = loadApps(in: folderURL)
-                let isInDock = DockController.shared.isFolderInDock(folderURL)
-                let gridConfig = DockFoldersPath.loadGridConfig(in: folderURL)
-                return DockFolder(id: folderURL.fileSystemPath, diskID: Self.diskID(of: folderURL), name: name, apps: apps, isInDock: isInDock, gridConfig: gridConfig)
-            }
+            .map(readFolder)
 
         let savedOrder = DockFoldersPath.loadFolderOrder()
         if savedOrder.isEmpty {

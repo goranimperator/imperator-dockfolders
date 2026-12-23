@@ -1,4 +1,4 @@
-import CoreGraphics
+import AppKit
 import Testing
 
 /// What counts as a click on a folder in the Dock, and when the app listens. The taps themselves need
@@ -58,6 +58,14 @@ struct DockClickTests {
         let display = CGRect(x: 0, y: 0, width: 1680, height: 1050)
         #expect(DockEdge.isNear(CGPoint(x: x, y: y), of: display, bottom: display.maxY) == near)
         #expect(DockEdge.isNear(CGPoint(x: x, y: 1050 - y), of: display, bottom: display.minY) == near)
+    }
+
+    /// A rectangle is known by its upper corner in an event, and by its lower one in AppKit.
+    @Test func aPlaceFromTheTopLeftIsTurnedOver() {
+        #expect(NSPoint(fromTopLeft: CGPoint(x: 10, y: 20), screenHeight: 1000) == NSPoint(x: 10, y: 980))
+        #expect(NSRect(fromTopLeft: CGRect(x: 10, y: 20, width: 30, height: 40), screenHeight: 1000)
+                == NSRect(x: 10, y: 940, width: 30, height: 40))
+        #expect(NSPoint(fromTopLeft: .zero).y == NSScreen.screens.first?.frame.height ?? 0)
     }
 
     /// A grant given while the app ran counted only after a restart.

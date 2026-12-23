@@ -12,7 +12,7 @@ nonisolated enum IconGenerator {
     static func renderIcon(for folderURL: URL) -> CGImage? {
         guard let apps = DockFoldersPath.apps(in: folderURL) else { return nil }
         let grid = DockFoldersPath.loadGridConfig(in: folderURL)
-        let icons = apps.prefix(grid.itemsPerPage).map { NSWorkspace.shared.icon(forFile: $0.app.fileSystemPath) }
+        let icons = apps.prefix(grid.itemsPerPage).map { AppDiscovery.icon(forFile: $0.app.fileSystemPath) }
         return drawIcon(appIcons: icons, columns: grid.columns)
     }
 
@@ -54,65 +54,72 @@ nonisolated enum IconGenerator {
     /// draws it at ten sizes.
     private static func drawIcon(appIcons: [NSImage], columns: Int) -> CGImage? {
         let size = CGFloat(canvas)
-        guard let sRGB = CGColorSpace(name: CGColorSpace.sRGB),
-              let context = CGContext(
-                  data: nil, width: canvas, height: canvas, bitsPerComponent: 8, bytesPerRow: 0,
-                  space: sRGB, bitmapInfo: CGBitmapInfo(alpha: .premultipliedLast)
-              ) else { return nil }
+        return bitmap(side: canvas) { context in
+            drawDark(into: context) {
+                // Fill entire canvas: macOS applies its own squircle mask to .app icons.
+                // Always the dark fill: the app is always dark (BrandBook 14.1).
+                NSColor(red: 30/255, green: 30/255, blue: 30/255, alpha: 1.0).setFill()
+                NSBezierPath(rect: NSRect(x: 0, y: 0, width: size, height: size)).fill()
 
-        // Drawn as the app looks, always dark (BrandBook 14.1). This runs off the
-        // main thread, and Apple documents no drawing appearance there, so it is
-        // set here, as the popup sets it for its own icons.
-        NSAppearance(named: .darkAqua)?.performAsCurrentDrawingAppearance {
-            // AppKit draws into the bitmap too: `NSImage.draw` picks the app icon's
-            // representation for the size it is drawn at.
-            NSGraphicsContext.saveGraphicsState()
-            NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+                if !appIcons.isEmpty {
+                    let rows = rowCount(items: appIcons.count, columns: columns)
+                    // The grid area is 8 Dock pixels wider and taller than size * 0.14
+                    // of padding gave it: the Dock draws this 1024 canvas at about 128px,
+                    // so 8px there is 64 here, 32 off the padding on each side.
+                    let padding: CGFloat = size * 0.14 - 32
+                    let iconScale: CGFloat = 1.02
+                    // An app icon's artwork already carries a transparent margin of
+                    // about 10%, so that margin is most of the gap between two icons;
+                    // this adds 2 Dock pixels (the Dock draws this canvas at about
+                    // 128px, so 16 here). The grid's outer edge is set by `padding`
+                    // and stays put: the cells shrink to make room.
+                    let spacing: CGFloat = 16
+                    let available = size - padding * 2 - spacing * CGFloat(max(columns, rows) - 1)
+                    let cellSize = available / CGFloat(max(columns, rows))
 
-            // Fill entire canvas: macOS applies its own squircle mask to .app icons.
-            // Always the dark fill: the app is always dark (BrandBook 14.1).
-            NSColor(red: 30/255, green: 30/255, blue: 30/255, alpha: 1.0).setFill()
-            NSBezierPath(rect: NSRect(x: 0, y: 0, width: size, height: size)).fill()
+                    let totalGridWidth = CGFloat(columns) * cellSize + CGFloat(columns - 1) * spacing
+                    let totalGridHeight = CGFloat(rows) * cellSize + CGFloat(rows - 1) * spacing
+                    let offsetX = (size - totalGridWidth) / 2
+                    let offsetY = (size - totalGridHeight) / 2
 
-            if !appIcons.isEmpty {
-                let rows = rowCount(items: appIcons.count, columns: columns)
-                // The grid area is 8 Dock pixels wider and taller than size * 0.14
-                // of padding gave it: the Dock draws this 1024 canvas at about 128px,
-                // so 8px there is 64 here, 32 off the padding on each side.
-                let padding: CGFloat = size * 0.14 - 32
-                let iconScale: CGFloat = 1.02
-                // An app icon's artwork already carries a transparent margin of
-                // about 10%, so that margin is most of the gap between two icons;
-                // this adds 2 Dock pixels (the Dock draws this canvas at about
-                // 128px, so 16 here). The grid's outer edge is set by `padding`
-                // and stays put: the cells shrink to make room.
-                let spacing: CGFloat = 16
-                let available = size - padding * 2 - spacing * CGFloat(max(columns, rows) - 1)
-                let cellSize = available / CGFloat(max(columns, rows))
-
-                let totalGridWidth = CGFloat(columns) * cellSize + CGFloat(columns - 1) * spacing
-                let totalGridHeight = CGFloat(rows) * cellSize + CGFloat(rows - 1) * spacing
-                let offsetX = (size - totalGridWidth) / 2
-                let offsetY = (size - totalGridHeight) / 2
-
-                for (index, icon) in appIcons.enumerated() {
-                    let col = index % columns
-                    let row = rows - 1 - index / columns
-                    let x = offsetX + CGFloat(col) * (cellSize + spacing)
-                    let y = offsetY + CGFloat(row) * (cellSize + spacing)
-                    // Drawn a little larger than its cell, about the cell's centre,
-                    // so the artwork fills more of it and the gap between icons
-                    // shrinks without moving the grid's outer edge.
-                    let grow = cellSize * (iconScale - 1) / 2
-                    let iconRect = NSRect(x: x - grow, y: y - grow,
-                                          width: cellSize * iconScale, height: cellSize * iconScale)
-                    icon.draw(in: iconRect, from: .zero, operation: .sourceOver, fraction: 1.0)
+                    for (index, icon) in appIcons.enumerated() {
+                        let col = index % columns
+                        let row = rows - 1 - index / columns
+                        let x = offsetX + CGFloat(col) * (cellSize + spacing)
+                        let y = offsetY + CGFloat(row) * (cellSize + spacing)
+                        // Drawn a little larger than its cell, about the cell's centre,
+                        // so the artwork fills more of it and the gap between icons
+                        // shrinks without moving the grid's outer edge.
+                        let grow = cellSize * (iconScale - 1) / 2
+                        let iconRect = NSRect(x: x - grow, y: y - grow,
+                                              width: cellSize * iconScale, height: cellSize * iconScale)
+                        icon.draw(in: iconRect, from: .zero, operation: .sourceOver, fraction: 1.0)
+                    }
                 }
             }
+        }
+    }
 
+    /// A square bitmap with what `draw` puts in it.
+    static func bitmap(side: Int, space: CGColorSpace? = CGColorSpace(name: CGColorSpace.sRGB),
+                       _ draw: (CGContext) -> Void) -> CGImage? {
+        guard let space, let context = CGContext(
+            data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
+            space: space, bitmapInfo: CGBitmapInfo(alpha: .premultipliedLast)
+        ) else { return nil }
+        draw(context)
+        return context.makeImage()
+    }
+
+    /// Lets AppKit draw into `context` as the app looks, always dark (BrandBook 14.1). Apple documents
+    /// no drawing appearance off the main thread, where this runs. `NSImage.draw` picks the app icon's
+    /// representation for the size it is drawn at.
+    static func drawDark(into context: CGContext, _ draw: () -> Void) {
+        NSAppearance(named: .darkAqua)?.performAsCurrentDrawingAppearance {
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+            draw()
             NSGraphicsContext.restoreGraphicsState()
         }
-
-        return context.makeImage()
     }
 }

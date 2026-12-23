@@ -63,8 +63,8 @@ and it refuses every listener, so no test can restart the Dock, write to the rea
 mouse. Keep it that way: no `Process`, `CFPreferences` or
 real path in a tested file. The one exception is `AppScan.swift`: it names the folders apps live in
 and only reads them, and its tests search a temporary directory. `AppDiscovery.swift` is in the target
-for `identityPath(of:)` and `FoundApp`: no test may call `installedApps()`, which searches the real
-folders and drives. A new file that a tested file uses goes into both targets.
+for `identityPath(of:)`, `icon(forFile:)` and `FoundApp`: no test may call `installedApps()`, which
+searches the real folders and drives. A new file that a tested file uses goes into both targets.
 `UpdateChecker` makes one network call, `fetch`. Its tests make checkers of their own, with settings
 in memory (`MemoryDefaults`) and an answer of their own in `fetch`, so none asks GitHub or leaves a
 file behind. No test may use `UpdateChecker.shared`.
@@ -120,7 +120,9 @@ never arranged. It is asked for by the app's real path, since a symlink has a na
 2026-12-23 it was the file's name: FindMy for Find My. `AppEntry` reads it when it is first asked for and
 keeps it until the app is updated: a name costs 0.1 to 0.2 ms, and reading them all again at each reload
 made one more than twice as slow (3.6 to 9 ms for 63 apps). The picker's names are read with the scan
-(`FoundApp`), off the main actor. Typed names and `.apporder` still go by file name.
+(`FoundApp`), off the main actor, and an icon when its row comes on screen (`AppIcon`). Until 2026-12-23
+it read all of them first: with 153 apps the main thread was busy for 47 to 68 ms before the list showed,
+now 14 to 25. Typed names and `.apporder` still go by file name.
 
 `DockFolder.id` is the folder's path and changes with its name. `diskID`, its number on disk, does not:
 the grid in the window goes by that one (`.id(folder.diskID)`), so a new folder name keeps the page and a
@@ -187,13 +189,15 @@ If the bundle identifier `com.dockfolders.app` ever changes, update `MouseLocati
 change to that file's code changes the helper's CDHash: every launcher is rebuilt at the next launch,
 and the Dock restarts once, on every user's Mac. So change it only for a reason, and all at once.
 
-The helper is compiled by the **Build mousepos Helper** build phase from `MouseLocation/main.swift`
-into `Contents/MacOS/mousepos`; `LauncherGenerator.generateLauncher()` copies it into each launcher
-bundle as `launch`. Versions before 2026-12-21 also mirrored it to `.launchers/mousepos` for
-launcher scripts older than 1.0.1; the launch upkeep rebuilds every such script (it is not signed
-code), so the mirror went and the upkeep deletes the old copy. The
-upkeep also deletes the launcher of a folder with no tile in the Dock, unless the Dock's list reads
-empty.
+The helper is compiled by the **Build mousepos Helper** build phase from `MouseLocation/main.swift` into
+`Contents/MacOS/mousepos`; `LauncherGenerator.generateLauncher()` copies it into each launcher bundle as
+`launch`. The phase runs when that file or any build setting has changed (`ARCHS`, the deployment target
+and Xcode's own version are among them), and when the helper in the bundle is gone or signed anew, as
+`make dist` does. In every other build the helper stays as it is, and the app's signature is valid
+(thirteen builds in a row, 2026-12-23). Until then it ran in every build. Versions before 2026-12-21 also
+mirrored it to `.launchers/mousepos` for launcher scripts older than 1.0.1; the launch upkeep rebuilds
+every such script (it is not signed code), so the mirror went and the upkeep deletes the old copy. The
+upkeep also deletes the launcher of a folder with no tile in the Dock, unless the Dock's list reads empty.
 
 Folders whose names differ only in case, spaces, dots and hyphens ("Dev 1", "dev-1") share a launcher
 bundle id. Leave it so: each launcher starts itself, also while another still runs (tried with three
@@ -235,7 +239,7 @@ Do not move the helper compile back to runtime:
 
 `DockController.swift` writes launcher .app bundles into `com.apple.dock`'s `persistent-apps` (not `persistent-others`) so they appear among regular apps.
 
-**A Dock tile is tied to a folder by the file it stands for, never by its title.** A folder named after an app in the same Dock ("Safari") has that app's title too; matching titles anchored the folder's popup over Safari and let a click on Safari open the folder. `LauncherGenerator.folderName(forDockURL:)` is the one mapping: a tile is a folder's if its URL is `.launchers/<name>.app` (or, for entries from the first release, the folder directory itself). `DockIconLocator` reads the tile's `AXURL` and `DockController` parses the stored `_CFURLString`, both through that function, string work only, since the click path calls it for every tile. `addToDock` writes a real file URL (`absoluteString`, so `#`, `?`, `%` are encoded) and XML-escapes it for the `defaults` plist; escaping only spaces broke names like "Dev #1", and a raw `&` made the plist invalid so nothing was added. The list is read through `CFPreferences`, after `CFPreferencesAppSynchronize`, because the Dock and `defaults` write it from other processes. An entry from before the address was encoded is matched by its raw string (`oldURLStrings(for:)`), since a `#` in it cuts the parsed path short.
+**A Dock tile is tied to a folder by the file it stands for, never by its title.** A folder named after an app in the same Dock ("Safari") has that app's title too; matching titles anchored the folder's popup over Safari and let a click on Safari open the folder. `LauncherGenerator.folderName(forDockURL:)` is the one mapping: a tile is a folder's if its URL is `.launchers/<name>.app` (or, for entries from the first release, the folder directory itself). `DockIconLocator` reads the tile's `AXURL` and `DockController` parses the stored `_CFURLString`, both through that function, string work only, since the click path calls it for every tile. `addToDock` writes a real file URL (`absoluteString`, so `#`, `?`, `%` are encoded); escaping only spaces broke names like "Dev #1". What `defaults` gets is XML that `PropertyListSerialization` wrote (`writeToDock`), never by hand: a raw `&` made it invalid, and nothing was added. The list is read through `CFPreferences`, after `CFPreferencesAppSynchronize`, because the Dock and `defaults` write it from other processes. An entry from before the address was encoded is matched by its raw string (`oldURLStrings(for:)`), since a `#` in it cuts the parsed path short.
 
 All Dock work runs as one queue in `DockController`: jobs in order, and one `killall Dock` when the queue empties. Three things keep the queue from leaving the Dock wrong (2026-12-21): a removed folder's launcher is deleted just before that restart, not when its job runs, so its tile never points at nothing while it waits; Refresh all (`regenerateAllIcons`, seconds with many folders) runs a restart still due before it starts; and the app quits only once the queue is empty (`applicationShouldTerminate` answers `.terminateLater`, ten seconds at most). A rename is one job (`moveInDock`), so a quit cannot fall between its removal and its add. On a disk that ignores case, a folder renamed in case only has one launcher file under both names: `addTile` gives the old one the new name instead of leaving it to the restart, which deleted it and left the tile dead (fixed 2026-12-22). `addToDock` writes no entry unless the folder and its launcher both exist, and a `defaults` write that fails restarts nothing: an entry for a launcher that was never built shows as a question mark. **Every Dock restart brings every minimized window back onto the screen**; Goran accepts that for speed (2026-12-20). Tried and taken out: Add to Dock through `CoreDockAddFileToDock` (private, HIServices), which in his test was slower and still ended in a restart. Weighed and not built: removing through the tile's own menu (`AXShowMenu`), which shows the menu on screen. Nothing here may move the pointer or post mouse events (Goran, 2026-12-20).
 
@@ -278,7 +282,7 @@ not when it came from `@State` (measured 2026-12-22).
 
 ### Icon generation
 
-`IconGenerator.generateIcon(for:)` renders a 1024×1024 sRGB folder icon: the whole canvas filled dark (30/255 grey; macOS applies its own squircle mask to an app icon) and the grid of app icons inside. There is no light variant: the app is always dark (BrandBook 14.1), so the drawing runs under `darkAqua` (`performAsCurrentDrawingAppearance`), as the popup's icons do. It runs off the main thread, and Apple documents no drawing appearance there. Whether an app icon's dark variant drew without it was not measured (2026-12-21). Writes the same icon both to the folder directory and the launcher .app bundle. `regenerateAllIcons()` reruns for every folder and restarts the Dock when a folder in the Dock got a new launcher icon, since the Dock shows the old one until then. A folder rearranged in the editor is drawn again when arranging ends, when the editor moves on, and before a quit (`FolderStore.settleDockIcons()`). The main window opens where it was left (`setFrameUsingName`), centred only the first time. Apps picked with Choose Apps while the picker still scans stay in its list.
+`IconGenerator.generateIcon(for:)` renders a 1024×1024 sRGB folder icon: the whole canvas filled dark (30/255 grey; macOS applies its own squircle mask to an app icon) and the grid of app icons inside. There is no light variant: the app is always dark (BrandBook 14.1), so the drawing runs under `darkAqua` (`drawDark(into:)`, which the popup's icons use too). It runs off the main thread, and Apple documents no drawing appearance there. Whether an app icon's dark variant drew without it was not measured (2026-12-21). Writes the same icon both to the folder directory and the launcher .app bundle. `regenerateAllIcons()` reruns for every folder and restarts the Dock when a folder in the Dock got a new launcher icon, since the Dock shows the old one until then. A folder rearranged in the editor is drawn again when arranging ends, when the editor moves on, and before a quit (`FolderStore.settleDockIcons()`). The main window opens where it was left (`setFrameUsingName`), centred only the first time. Apps picked with Choose Apps while the picker still scans stay in its list.
 
 `FolderStore` asks `DockController.refreshIcon(forFolderAt:)` after a change to a folder in the Dock (`saveGridConfig`, `reorderApps`, `addApps`/`removeApp`). The Per row and Per page menus also send the value they already show, so their setters skip it: until 2026-12-22 that restarted the Dock for nothing, and could change the page size. `renameFolder` moves the folder on disk first, then takes its tile out of the Dock and puts one back under the new name, in one job. Whether the folder is in the Dock is read from the Dock then, not from the `DockFolder` value passed in, which can be from before the last reload. The new tile goes where the old one was in the Dock, not at the end. `deleteFolder` also deletes first and clears the default folder and the tile only once that worked. A name that starts with a dot or holds a slash is refused (`FolderNameError`): the dot hides the folder from the list, the slash moves it into another folder or out of the app's. Removing an app also removes its typed name from `.labels`, or the app added back later got it again. Icons are cached per app with the date of its `Contents/Info.plist` (`AppEntry.iconStamp`), so an app that updates its icon is drawn again, in the main window and in the popup. In the window that rests on `AppEntry ==` comparing the icon image as well: with the id alone the reloaded list was equal and no view was told (fixed 2026-12-22). The Dock work queue draws the icon off the main thread and restarts the Dock once, when the queue empties (see the Dock integration notes).
 
@@ -286,7 +290,7 @@ not when it came from `@State` (measured 2026-12-22).
 
 ### macOS Sequoia / Cryptex symlinks
 
-System apps like Safari, Mail, and Maps live behind Cryptex symlinks on macOS 15+. URL-based `FileManager.contentsOfDirectory(at:includingPropertiesForKeys:)` silently skips these. `AppScan.swift` uses the string-based `contentsOfDirectory(atPath:)` API instead, and `AppEntry.cachedIcon` + `AppPickerView.PickerApp.init` both resolve the symlinks before reading the icon so Cryptex-mounted apps return the correct appearance-aware artwork. The picker's "Added" mark and its open-panel duplicate check compare `AppDiscovery.identityPath(of:)` on both sides: the scan lists `/Applications/Safari.app`, a folder's link resolves to `/System/Cryptexes/App/...` and the open panel can return the `/System/Volumes/Preboot/...` path, and only a full symlink resolution brings all three to one string. Compared unresolved, Safari was never marked Added (fixed 2026-12-21). See BrandBook section 22.
+System apps like Safari, Mail, and Maps live behind Cryptex symlinks on macOS 15+. URL-based `FileManager.contentsOfDirectory(at:includingPropertiesForKeys:)` silently skips these. `AppScan.swift` uses the string-based `contentsOfDirectory(atPath:)` API instead, and every app icon is read by `AppDiscovery.icon(forFile:)`, which resolves the symlinks first: macOS puts an alias badge on a symlink's icon, and an app behind a Cryptex can get the wrong artwork for the dark appearance. The picker's "Added" mark and its open-panel duplicate check compare `AppDiscovery.identityPath(of:)` on both sides: the scan lists `/Applications/Safari.app`, a folder's link resolves to `/System/Cryptexes/App/...` and the open panel can return the `/System/Volumes/Preboot/...` path, and only a full symlink resolution brings all three to one string. Compared unresolved, Safari was never marked Added (fixed 2026-12-21). See BrandBook section 22.
 
 ### App discovery and external drives
 
@@ -368,7 +372,8 @@ Rows have no hover state (BrandBook 7.5): every row shows its tools, the Dock to
 `NSScreen.main` is the screen with the key window, not the screen the Dock is on. Two rules:
 
 - AX positions and `CGEvent` locations have their origin at the top left of the **primary**
-  screen; flip them against `NSScreen.screens.first`, never `NSScreen.main`. With displays of
+  screen. `NSPoint(fromTopLeft:)` and `NSRect(fromTopLeft:)` (`DockClickListener.swift`) turn them over
+  against `NSScreen.screens.first`, never `NSScreen.main`; do not write it by hand. With displays of
   different heights, the wrong flip put every Dock tile off by the difference, so the popup opened
   at the wrong height and the click tap missed tiles and fell back to the slow launcher path.
 - The popup clamps and dismisses against the screen holding the clicked Dock icon
@@ -482,6 +487,7 @@ To install on another Mac: import the `.p12`, unzip the built `.app` into `/Appl
 - Symlinks, not Finder aliases: created via `FileManager.createSymbolicLink`.
 - `HSplitView`, not `NavigationSplitView`: needed for explicit toolbar control.
 - Darwin notifications, not URL schemes: the launcher must work when the main app is not running.
+- A settings key that two files use is a constant (`SettingsKey`, `DefaultFolder.key`, `storageKey` on a type): a misspelled string compiles.
 - No new third-party libraries: SwiftUI + AppKit only.
 
 ## Known limitations

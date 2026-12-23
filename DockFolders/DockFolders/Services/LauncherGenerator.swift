@@ -205,14 +205,10 @@ nonisolated class LauncherGenerator {
 
     /// `icon` drawn into a bitmap of `px` by `px` pixels, its own color space.
     private static func scaled(_ icon: CGImage, to px: Int) -> CGImage? {
-        guard let space = icon.colorSpace,
-              let context = CGContext(
-                  data: nil, width: px, height: px, bitsPerComponent: 8, bytesPerRow: 0,
-                  space: space, bitmapInfo: CGBitmapInfo(alpha: .premultipliedLast)
-              ) else { return nil }
-        context.interpolationQuality = .high
-        context.draw(icon, in: CGRect(x: 0, y: 0, width: px, height: px))
-        return context.makeImage()
+        IconGenerator.bitmap(side: px, space: icon.colorSpace) { context in
+            context.interpolationQuality = .high
+            context.draw(icon, in: CGRect(x: 0, y: 0, width: px, height: px))
+        }
     }
 
     static func ensureLaunchersDirectory() {

@@ -255,7 +255,8 @@ struct AppGridCarousel: View {
 
     /// Icons settling into slots: quick, with a little give at the end.
     private static let settle = Animation.spring(response: 0.32, dampingFraction: 0.78)
-    private static let pageTurn = Animation.interactiveSpring(response: 0.35, dampingFraction: 0.86)
+    /// Every page turn, in the popup too.
+    static let pageTurn = Animation.interactiveSpring(response: 0.35, dampingFraction: 0.86)
     /// Long enough that a click or a swipe never starts arranging by accident.
     private static let holdToArrange: Duration = .milliseconds(380)
     /// How long a drag has to rest at a side edge before the page turns.

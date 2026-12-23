@@ -545,7 +545,6 @@ final class PopupPager {
 
     /// How far a press travels before it stops being a click.
     static let swipeSlop: CGFloat = 6
-    static let pageTurn = Animation.interactiveSpring(response: 0.35, dampingFraction: 0.86)
 
     init(pageCount: Int) {
         self.pageCount = pageCount
@@ -597,7 +596,7 @@ final class PopupPager {
         isPaging = true
         pagingGeneration += 1
         let generation = pagingGeneration
-        withAnimation(Self.pageTurn) {
+        withAnimation(AppGridCarousel.pageTurn) {
             currentPage = target
             dragOffset = 0
         }
@@ -625,7 +624,7 @@ struct FolderPopupView: View {
     let scale: CGFloat
     let pager: PopupPager
 
-    @AppStorage("cutAppNames") private var cutAppNames: Bool = false
+    @AppStorage(SettingsKey.cutAppNames) private var cutAppNames: Bool = false
     @AppStorage(PopupBackground.storageKey) private var backgroundRaw: String = PopupBackground.default.rawValue
 
     /// System Settings → Appearance → Liquid Glass slider, 0 (clear) to 1

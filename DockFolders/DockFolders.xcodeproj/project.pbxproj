@@ -358,7 +358,6 @@
 /* Begin PBXShellScriptBuildPhase section */
 		D10005 /* Build mousepos Helper */ = {
 			isa = PBXShellScriptBuildPhase;
-			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
 			files = (
 			);

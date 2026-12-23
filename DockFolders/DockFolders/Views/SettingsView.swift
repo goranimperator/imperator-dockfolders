@@ -3,7 +3,7 @@ import SwiftUI
 /// The Settings window: titled sections, each one rounded card of rows (brandbook 6.4).
 /// The app's own sections come first, then General with Open at Login, then Updates.
 struct SettingsView: View {
-    @AppStorage("showMainWindow") private var showMainWindow: Bool = true
+    @AppStorage(SettingsKey.showMainWindow) private var showMainWindow: Bool = true
     @AppStorage(PopupBackground.storageKey) private var popupBackground: String = PopupBackground.default.rawValue
     @AppStorage(PopupIconSize.storageKey) private var popupIconSize: String = PopupIconSize.default.rawValue
     @AppStorage(VolumeScanSettings.scanEnabledKey) private var scanExternalDrives: Bool = true
@@ -221,6 +221,12 @@ private struct LoginItemRow: View {
         .padding(.vertical, 10)
         .onAppear { login.refresh() }
     }
+}
+
+/// The settings that one file sets and another reads, by the names they are stored under.
+enum SettingsKey {
+    static let showMainWindow = "showMainWindow"
+    static let cutAppNames = "cutAppNames"
 }
 
 // MARK: Choice buttons (brandbook 7.20)

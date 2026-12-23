@@ -229,12 +229,7 @@ final class DockIconLocator {
         var size = CGSize.zero
         guard AXValueGetValue(pair[0] as! AXValue, .cgPoint, &position),
               AXValueGetValue(pair[1] as! AXValue, .cgSize, &size) else { return nil }
-        // AX flips against the PRIMARY screen (the menu bar one), never
-        // NSScreen.main: that is the key window's screen, and with two displays
-        // of different heights it put every Dock tile off by the difference.
-        let screenH = NSScreen.screens.first?.frame.height ?? 0
-        return NSRect(x: position.x, y: screenH - position.y - size.height,
-                      width: size.width, height: size.height)
+        return NSRect(fromTopLeft: CGRect(origin: position, size: size))
     }
 
     private func children(of element: AXUIElement) -> [AXUIElement]? {

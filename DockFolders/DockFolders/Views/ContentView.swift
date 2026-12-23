@@ -7,7 +7,7 @@ struct ContentView: View {
     @State private var showNewFolderSheet = false
     @State private var refreshSpinAngle: Double = 0
     @State private var showResetNamesAlert = false
-    @AppStorage("cutAppNames") private var cutAppNames: Bool = false
+    @AppStorage(SettingsKey.cutAppNames) private var cutAppNames: Bool = false
     /// Always starts closed: open state lives only as long as the window, as in
     /// Imperator MenuBarFolders' sidebar.
     @State private var optionsExpanded = false

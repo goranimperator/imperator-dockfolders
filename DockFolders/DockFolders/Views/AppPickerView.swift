@@ -1,39 +1,24 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-private struct PickerApp: Identifiable {
-    let id: String
-    let url: URL
-    let name: String
-    let icon: NSImage
-
-    init(_ app: FoundApp) {
-        id = app.id
-        url = app.url
-        name = app.name
-        // BrandBook 22.2: resolve symlinks for Cryptex-mounted apps, as the id has.
-        icon = NSWorkspace.shared.icon(forFile: id)
-    }
-
-    static func byName(_ a: PickerApp, _ b: PickerApp) -> Bool {
-        a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
-    }
-}
-
 struct AppPickerView: View {
     let folder: DockFolder
     @Environment(FolderStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var searchText = ""
-    @State private var allApps: [PickerApp] = []
-    @State private var selected: Set<PickerApp.ID> = []
+    @State private var allApps: [FoundApp] = []
+    @State private var selected: Set<FoundApp.ID> = []
     @State private var isScanning = true
     /// The apps the folder did not take, shown in an alert. The picker closes with it.
     @State private var notAdded: [AppNotAdded]?
 
-    private var filteredApps: [PickerApp] {
+    private var filteredApps: [FoundApp] {
         if searchText.isEmpty { return allApps }
         return allApps.filter { $0.name.localizedCaseInsensitiveContains(searchText) }
+    }
+
+    private static func byName(_ a: FoundApp, _ b: FoundApp) -> Bool {
+        a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
     }
 
     /// The folder's apps by `AppDiscovery.identityPath(of:)`. Kept rather than
@@ -119,12 +104,12 @@ struct AppPickerView: View {
             // Walking every mounted drive can take a moment, and this used to
             // run on the main thread in onAppear, which froze the sheet while
             // it ran. The scan is `@concurrent`, at this task's priority
-            // (user-initiated); the icons are read back on the main actor.
+            // (user-initiated).
             let found = await AppDiscovery.installedApps()
             // Closing the sheet stops the scan part way.
             guard !Task.isCancelled else { return }
             // Apps chosen with Choose Apps while the scan ran stay in the list.
-            allApps = found.map(PickerApp.init).merging(allApps, identity: \.id, by: PickerApp.byName)
+            allApps = found.merging(allApps, identity: \.id, by: Self.byName)
             isScanning = false
         }
         .onChange(of: folder.apps) {
@@ -141,14 +126,11 @@ struct AppPickerView: View {
     }
 
     @ViewBuilder
-    private func appRow(_ app: PickerApp) -> some View {
+    private func appRow(_ app: FoundApp) -> some View {
         let alreadyAdded = addedPaths.contains(app.id)
         let isSelected = selected.contains(app.id)
         HStack(spacing: 12) {
-            Image(nsImage: app.icon)
-                .resizable()
-                .frame(width: 32, height: 32)
-                .accessibilityHidden(true)
+            AppIcon(path: app.id)
             Text(app.name)
             Spacer()
             if alreadyAdded {
@@ -176,7 +158,7 @@ struct AppPickerView: View {
         .disabled(alreadyAdded)
     }
 
-    private func toggle(_ app: PickerApp) {
+    private func toggle(_ app: FoundApp) {
         if selected.remove(app.id) == nil { selected.insert(app.id) }
     }
 
@@ -194,8 +176,8 @@ struct AppPickerView: View {
         // away, so every app in this sheet is added by the same Done button.
         // An app the list already holds under another path (Safari picked inside
         // its Cryptex) selects that row rather than adding a second one.
-        let chosen = panel.urls.map { PickerApp(FoundApp(url: $0)) }.filter { !addedPaths.contains($0.id) }
-        allApps = allApps.merging(chosen, identity: \.id, by: PickerApp.byName)
+        let chosen = panel.urls.map(FoundApp.init).filter { !addedPaths.contains($0.id) }
+        allApps = allApps.merging(chosen, identity: \.id, by: Self.byName)
         selected.formUnion(chosen.map(\.id))
         // A search term that does not match the chosen app would hide the row
         // the user just picked.
@@ -210,5 +192,18 @@ struct AppPickerView: View {
         } else {
             notAdded = leftOut
         }
+    }
+}
+
+/// Reads the icon when the row comes on screen. Read for every app at once, they kept the main thread
+/// busy before the list could show. A view of its own, so picking a row reads nothing again.
+private struct AppIcon: View {
+    let path: String
+
+    var body: some View {
+        Image(nsImage: AppDiscovery.icon(forFile: path))
+            .resizable()
+            .frame(width: 32, height: 32)
+            .accessibilityHidden(true)
     }
 }

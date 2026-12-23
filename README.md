@@ -246,11 +246,12 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild -project Doc
 ```
 
 The build phase **Build mousepos Helper** compiles `MouseLocation/main.swift` into
-`Contents/MacOS/mousepos` and signs it. Every launcher bundle the app makes has a copy of this
-binary as its executable. The binary captures the mouse position, writes the handoff file and
-signals the app, all in one process, which keeps a Dock click fast. The helper is compiled at build
-time on purpose. On the user's Mac that would need `swiftc`, and on a Mac without Xcode `swiftc`
-opens the "Install Command Line Developer Tools" dialog.
+`Contents/MacOS/mousepos` and signs it. It runs again when that file or a build setting changes.
+Every launcher bundle the app makes has a copy of this binary as its executable. The binary captures
+the mouse position, writes the handoff file and signals the app, all in one process, which keeps a
+Dock click fast. The helper is compiled at build time on purpose. On the user's Mac that would need
+`swiftc`, and on a Mac without Xcode `swiftc` opens the "Install Command Line Developer Tools"
+dialog.
 
 Xcode signs the app around it. Both use the self-signed `Imperator Dev` identity, which is what
 makes the Accessibility grant survive an update. The build stops with an error if the identity is
@@ -290,7 +291,7 @@ DockFolders/DockFolders/
     DockClickListener.swift hears the clicks on the folders in the Dock
     LauncherGenerator.swift generates the launcher .app bundles
     IconGenerator.swift     renders the 1024x1024 folder icons
-    AppDiscovery.swift      the apps the picker lists
+    AppDiscovery.swift      the apps the picker lists, and every app's icon
     AppScan.swift           searches the application directories and external drives (shared)
     VolumeScanSettings.swift which external drives are searched (shared)
     AppPresence.swift       which apps of the open folder are missing from disk (shared)
